@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 112" width="128" height="112">
+  <polygon points="64.0,60.0 106.0,81.0 64.0,102.0 22.0,81.0" fill="#0f172a" fill-opacity="0.22" />
+  <polygon points="26.0,70.0 64.0,89.0 64.0,98.0 26.0,79.0" fill="#334155" />
+  <polygon points="64.0,89.0 102.0,70.0 102.0,79.0 64.0,98.0" fill="#1e293b" />
+  <polygon points="64.0,51.0 102.0,70.0 64.0,89.0 26.0,70.0" fill="#475569" />
+  <polygon points="30.0,79.0 38.0,83.0 38.0,85.0 30.0,81.0" fill="#0f172a" />
+  <polygon points="90.0,79.0 98.0,75.0 98.0,77.0 90.0,81.0" fill="#0f172a" />
+  <polygon points="60.0,95.0 68.0,95.0 68.0,97.0 60.0,97.0" fill="#0f172a" />
+  <polygon points="31.0,46.0 64.0,62.0 64.0,85.0 31.0,69.0" fill="#0d9488" />
+  <polygon points="64.0,62.0 97.0,46.0 97.0,69.0 64.0,85.0" fill="#0f766e" />
+  <polygon points="31.0,46.0 64.0,62.0 48.0,77.0" fill="#14b8a6" />
+  <polygon points="64.0,62.0 97.0,46.0 80.0,77.0" fill="#115e59" />
+  <polygon points="24.0,30.0 64.0,50.0 64.0,62.0 31.0,46.0" fill="#2dd4bf" />
+  <polygon points="64.0,50.0 104.0,30.0 97.0,46.0 64.0,62.0" fill="#0f766e" />
+  <polygon points="64.0,10.0 104.0,30.0 64.0,50.0 24.0,30.0" fill="#5eead4" />
+  <polygon points="64.0,16.0 92.0,30.0 64.0,44.0 36.0,30.0" fill="#0f172a" />
+  <polygon points="64.0,16.0 92.0,30.0 80.0,36.0 64.0,28.0" fill="#1e293b" />
+  <polygon points="64.0,16.0 36.0,30.0 48.0,36.0 64.0,28.0" fill="#334155" />
+  <line x1="52.0" y1="31.0" x2="64.0" y2="25.0" stroke="#475569" stroke-width="1.8" stroke-linecap="round" />
+  <line x1="58.0" y1="35.0" x2="70.0" y2="29.0" stroke="#64748b" stroke-width="1.8" stroke-linecap="round" />
+  <line x1="64.0" y1="38.0" x2="76.0" y2="32.0" stroke="#475569" stroke-width="1.8" stroke-linecap="round" />
+  <polygon points="38.0,56.0 52.0,63.0 52.0,71.0 38.0,64.0" fill="#0f172a" />
+  <polygon points="40.0,58.0 50.0,63.0 50.0,66.0 40.0,61.0" fill="#34d399" />
+  <polygon points="40.0,63.0 46.0,66.0 46.0,68.0 40.0,65.0" fill="#22d3ee" />
+  <polygon points="76.0,65.0 89.0,59.0 89.0,68.0 76.0,74.0" fill="#1e293b" />
+  <polygon points="79.0,67.0 86.0,64.0 86.0,70.0 79.0,73.0" fill="#06b6d4" />
+  <polygon points="80.0,66.0 85.0,64.0 85.0,66.0 80.0,68.0" fill="#67e8f9" />
+  <line x1="24.0" y1="30.0" x2="64.0" y2="50.0" stroke="#99f6e4" stroke-width="1.2" stroke-linecap="round" />
+  <line x1="64.0" y1="50.0" x2="104.0" y2="30.0" stroke="#2dd4bf" stroke-width="1.2" stroke-linecap="round" />
+  <line x1="64.0" y1="50.0" x2="64.0" y2="85.0" stroke="#5eead4" stroke-width="0.9" stroke-linecap="round" stroke-opacity="0.55" />
+  <polygon points="54.0,65.0 60.0,68.0 60.0,76.0 54.0,73.0" fill="#99f6e4" />
+</svg>

@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>PrintFarm MVP Sprite Sheet Preview</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #0f172a; color: #e2e8f0; margin: 0; padding: 24px; }
+    h1 { margin: 0 0 16px; font-size: 20px; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 16px; }
+    .card { background: #1e293b; border: 1px solid #334155; border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+    .frame { background: radial-gradient(circle at 50% 60%, #334155, #0f172a); border-radius: 10px; height: 140px; display: flex; align-items: center; justify-content: center; }
+    .frame img { max-width: 100%; max-height: 128px; height: auto; width: auto; }
+    .meta { display: flex; justify-content: space-between; font-size: 12px; color: #cbd5e1; }
+  </style>
+</head>
+<body>
+  <h1>PrintFarm MVP — Low-Poly Isometric Sprites</h1>
+  <div class="grid">
+            <div class="card">
+              <div class="frame"><img src="./floor_tile.svg" alt="floor_tile" width="128" height="64" /></div>
+              <div class="meta"><strong>floor_tile</strong><span>128x64</span></div>
+            </div>
+            <div class="card">
+              <div class="frame"><img src="./floor_tile_highlight.svg" alt="floor_tile_highlight" width="128" height="64" /></div>
+              <div class="meta"><strong>floor_tile_highlight</strong><span>128x64</span></div>
+            </div>
+            <div class="card">
+              <div class="frame"><img src="./machine_recycler.svg" alt="machine_recycler" width="128" height="112" /></div>
+              <div class="meta"><strong>machine_recycler</strong><span>128x112</span></div>
+            </div>
+            <div class="card">
+              <div class="frame"><img src="./machine_printer.svg" alt="machine_printer" width="128" height="124" /></div>
+              <div class="meta"><strong>machine_printer</strong><span>128x124</span></div>
+            </div>
+            <div class="card">
+              <div class="frame"><img src="./icon_spool.svg" alt="icon_spool" width="64" height="64" /></div>
+              <div class="meta"><strong>icon_spool</strong><span>64x64</span></div>
+            </div>
+            <div class="card">
+              <div class="frame"><img src="./icon_coin.svg" alt="icon_coin" width="64" height="64" /></div>
+              <div class="meta"><strong>icon_coin</strong><span>64x64</span></div>
+            </div>
+            <div class="card">
+              <div class="frame"><img src="./icon_gem.svg" alt="icon_gem" width="64" height="64" /></div>
+              <div class="meta"><strong>icon_gem</strong><span>64x64</span></div>
+            </div>
+            <div class="card">
+              <div class="frame"><img src="./icon_finished_print.svg" alt="icon_finished_print" width="64" height="64" /></div>
+              <div class="meta"><strong>icon_finished_print</strong><span>64x64</span></div>
+            </div></div>
+</body>
+</html>

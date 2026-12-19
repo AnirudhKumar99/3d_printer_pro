@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <polygon points="53.2,40.8 40.8,53.2 40.8,58.2 53.2,45.8" fill="#b45309" />
+  <polygon points="40.8,53.2 23.2,53.2 23.2,58.2 40.8,58.2" fill="#92400e" />
+  <polygon points="23.2,53.2 10.8,40.8 10.8,45.8 23.2,58.2" fill="#b45309" />
+  <polygon points="10.8,40.8 10.8,23.2 10.8,28.2 10.8,45.8" fill="#d97706" />
+  <polygon points="53.2,40.8 40.8,53.2 23.2,53.2 10.8,40.8 10.8,23.2 23.2,10.8 40.8,10.8 53.2,23.2" fill="#fbbf24" stroke="#d97706" stroke-width="1.0" stroke-linejoin="round" />
+  <polygon points="10.8,23.2 23.2,10.8 40.8,10.8 53.2,23.2 32.0,32.0" fill="#fde047" />
+  <polygon points="53.2,40.8 40.8,53.2 23.2,53.2 10.8,40.8 32.0,32.0" fill="#f59e0b" />
+  <polygon points="45.9,37.7 37.7,45.9 26.3,45.9 18.1,37.7 18.1,26.3 26.3,18.1 37.7,18.1 45.9,26.3" fill="#fbbf24" stroke="#d97706" stroke-width="1.0" stroke-linejoin="round" />
+  <polygon points="18.1,26.3 26.3,18.1 37.7,18.1 32.0,32.0" fill="#fef08a" fill-opacity="0.85" />
+  <polygon points="32.0,25.0 37.0,32.0 32.0,39.0 27.0,32.0" fill="#fef9c3" />
+  <polygon points="32.0,25.0 37.0,32.0 32.0,39.0" fill="#d97706" fill-opacity="0.45" />
+</svg>
