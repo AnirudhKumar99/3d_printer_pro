@@ -1097,9 +1097,26 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (!cell || cell.type !== 'recycler' || cell.job !== null) {
         return false;
       }
+
+      const meta = MATERIAL_META[material];
+      if (meta.rawCost > 0 && state.coins < meta.rawCost) {
+        if (!silent) {
+          set({
+            pendingFeedback: queueFeedback(
+              state.pendingFeedback,
+              row,
+              col,
+              `Need ${meta.rawCost}c!`,
+              '#f87171',
+            ),
+          });
+        }
+        return false;
+      }
+
       const yieldGrams = getRecyclerYieldForTech(state.recyclerTechLevel, material);
       const durationMs = RECYCLER_CYCLE_MS[material];
-      const meta = MATERIAL_META[material];
+      const nextCoins = state.coins - meta.rawCost;
 
       const nextGrid = cloneGrid(state.grid);
       nextGrid[row][col] = {
@@ -1112,16 +1129,22 @@ export const useGameStore = create<GameStore>((set, get) => {
           rewardFilament: yieldGrams,
         },
       };
+      const label =
+        meta.rawCost > 0
+          ? `Loading ${meta.label} (-${meta.rawCost}c)`
+          : `Loading ${meta.label}`;
       const pendingFeedback = silent
         ? state.pendingFeedback
-        : queueFeedback(state.pendingFeedback, row, col, `Loading ${meta.label}`, meta.color);
+        : queueFeedback(state.pendingFeedback, row, col, label, meta.color);
       const updated: GameState = {
         ...state,
+        coins: nextCoins,
         grid: nextGrid,
         pendingFeedback,
       };
       const savedAt = writePersistedState(updated);
       set({
+        coins: nextCoins,
         grid: nextGrid,
         pendingFeedback,
         lastSavedAt: savedAt,

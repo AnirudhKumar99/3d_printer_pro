@@ -1,6 +1,7 @@
 import { useEffect, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   MACHINES,
+  MATERIAL_META,
   RECYCLER_CYCLE_MS,
   getRecyclerYieldForTech,
   type FilamentMaterial,
@@ -27,6 +28,7 @@ function BuildGridIcon({ className = 'w-4 h-4' }: { className?: string }) {
 }
 
 export function BottomBar() {
+  const coins = useGameStore((s) => s.coins);
   const buildMode = useGameStore((s) => s.buildMode);
   const buildCatalogOpen = useGameStore((s) => s.buildCatalogOpen);
   const movingCoords = useGameStore((s) => s.movingMachineCoords);
@@ -44,13 +46,16 @@ export function BottomBar() {
   const movingEntity = movingCoords ? grid[movingCoords.row]?.[movingCoords.col] : null;
   const plaYield = getRecyclerYieldForTech(recyclerTechLevel, 'pla');
   const petgYield = getRecyclerYieldForTech(recyclerTechLevel, 'petg');
+  const canAffordPetg = coins >= MATERIAL_META.petg.rawCost;
 
-  // Township-style drag-and-sweep global pointer tracking
+  // Township-style drag-and-sweep global pointer tracking (with debounced cost warnings)
   useEffect(() => {
     if (!draggingMaterial) {
       setDragPos(null);
       return;
     }
+
+    const warnedBlockedIds = new Set<string>();
 
     const tryLoadAt = (clientX: number, clientY: number) => {
       const store = useGameStore.getState();
@@ -62,6 +67,14 @@ export function BottomBar() {
         if (!coords) continue;
         const cell = store.grid[coords.row]?.[coords.col];
         if (cell && cell.type === 'recycler' && cell.job === null) {
+          const rawCost = MATERIAL_META[draggingMaterial].rawCost;
+          if (rawCost > 0 && store.coins < rawCost) {
+            if (!warnedBlockedIds.has(cell.id)) {
+              warnedBlockedIds.add(cell.id);
+              store.startRecycler(coords.row, coords.col, draggingMaterial);
+            }
+            return;
+          }
           store.startRecycler(coords.row, coords.col, draggingMaterial);
           return;
         }
@@ -159,13 +172,14 @@ export function BottomBar() {
                     ? 'bg-cyan-500/30 border-cyan-300 ring-2 ring-cyan-400/50 scale-95'
                     : 'bg-slate-800/95 hover:bg-slate-700/90 border-cyan-500/45'
                 }`}
-                title="Drag across idle Recyclers to load PLA (5s cycle)"
+                title={`Drag across idle Recyclers to load PLA (${RECYCLER_CYCLE_MS.pla / 1000}s · +${plaYield}g · Free)`}
               >
                 <PlaBagIcon className="w-7 h-7 shrink-0 pointer-events-none" />
                 <div className="leading-tight pointer-events-none whitespace-nowrap">
                   <div className="text-[11px] font-extrabold text-cyan-200">PLA Bag</div>
                   <div className="text-[10px] font-bold text-slate-400">
-                    {RECYCLER_CYCLE_MS.pla / 1000}s · +{plaYield}g
+                    {RECYCLER_CYCLE_MS.pla / 1000}s ·{' '}
+                    <span className="text-emerald-400">Free</span>
                   </div>
                 </div>
               </button>
@@ -177,15 +191,26 @@ export function BottomBar() {
                   className={`shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-xl border text-left transition select-none touch-none min-h-[50px] cursor-grab active:cursor-grabbing ${
                     draggingMaterial === 'petg'
                       ? 'bg-purple-500/30 border-purple-300 ring-2 ring-purple-400/50 scale-95'
-                      : 'bg-slate-800/95 hover:bg-slate-700/90 border-purple-500/50'
+                      : canAffordPetg
+                        ? 'bg-slate-800/95 hover:bg-slate-700/90 border-purple-500/50'
+                        : 'bg-slate-800/45 border-slate-700/60 opacity-65'
                   }`}
-                  title="Drag across idle Recyclers to load PETG (20s cycle)"
+                  title={`Drag across idle Recyclers to load PETG (${RECYCLER_CYCLE_MS.petg / 1000}s · +${petgYield}g · ${MATERIAL_META.petg.rawCost}c)`}
                 >
                   <PetgBagIcon className="w-7 h-7 shrink-0 pointer-events-none" />
                   <div className="leading-tight pointer-events-none whitespace-nowrap">
-                    <div className="text-[11px] font-extrabold text-purple-200">PETG Bag</div>
-                    <div className="text-[10px] font-bold text-amber-300/90">
-                      {RECYCLER_CYCLE_MS.petg / 1000}s · +{petgYield}g
+                    <div
+                      className={`text-[11px] font-extrabold ${
+                        canAffordPetg ? 'text-purple-200' : 'text-slate-400'
+                      }`}
+                    >
+                      PETG Bag
+                    </div>
+                    <div className="text-[10px] font-bold text-slate-400">
+                      {RECYCLER_CYCLE_MS.petg / 1000}s ·{' '}
+                      <span className={canAffordPetg ? 'text-amber-300' : 'text-rose-400'}>
+                        {MATERIAL_META.petg.rawCost}c
+                      </span>
                     </div>
                   </div>
                 </button>

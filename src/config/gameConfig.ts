@@ -103,14 +103,28 @@ export const MATERIAL_BASE_RECYCLE_YIELD: Record<FutureFilamentMaterial, number>
   abs: 14,
 };
 
+/**
+ * Filament Economy & Scaling Rule:
+ * - PLA is ALWAYS free (`rawCost: 0`) so players can never economically softlock.
+ * - Every future filament tier (e.g., ABS, TPU, Nylon, Carbon Fiber) MUST progressively
+ *   increase in `rawCost` alongside longer cycle times and higher profit margins.
+ */
 export const MATERIAL_META: Record<
   FilamentMaterial,
-  { label: string; color: string; hex: number; sellGrams: number; sellCoins: number }
+  {
+    label: string;
+    color: string;
+    hex: number;
+    rawCost: number;
+    sellGrams: number;
+    sellCoins: number;
+  }
 > = {
   pla: {
     label: 'PLA',
     color: '#38bdf8',
     hex: 0x14b8a6,
+    rawCost: 0,
     sellGrams: 20,
     sellCoins: 15,
   },
@@ -118,6 +132,7 @@ export const MATERIAL_META: Record<
     label: 'PETG',
     color: '#c084fc',
     hex: 0xa855f7,
+    rawCost: 2,
     sellGrams: 20,
     sellCoins: 35,
   },
