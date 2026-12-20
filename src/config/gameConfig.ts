@@ -53,6 +53,8 @@ export interface PrintOrderConfig {
   rewardCoins: number;
   /** Lower-value quick-sell price for clearing excess stock (contracts pay much more) */
   quickSellCoins: number;
+  /** Optional custom PNG override path (e.g., '/icons/cable_clip.png') */
+  iconUrl?: string;
   accentColor: string;
   tagline: string;
 }
@@ -281,7 +283,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     minPrinterLevel: 1,
     rewardCoins: 175,
     quickSellCoins: 60,
-    accentColor: '#a78bfa',
+    accentColor: '#818cf8',
     tagline: 'High-margin bestseller',
   },
   {
@@ -307,7 +309,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     minPrinterLevel: 2,
     rewardCoins: 220,
     quickSellCoins: 100,
-    accentColor: '#c084fc',
+    accentColor: '#fb7185',
     tagline: 'Tough FPV quad chassis',
   },
 ];

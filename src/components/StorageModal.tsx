@@ -5,23 +5,14 @@ import {
   getFilamentSellQuote,
   getRackUpgradeCost,
   getTotalFilament,
-  type OrderId,
 } from '../config/gameConfig';
+import { ItemIcon } from '../assets/itemIcons';
 import { useGameStore } from '../store/gameStore';
 import {
-  CarMountIcon,
   CoinIcon,
-  DroneFrameIcon,
   PetgSpoolIcon,
   SpoolIcon,
-  TrophyCubeIcon,
 } from './Icons';
-
-function PrintItemIcon({ orderId }: { orderId: OrderId }) {
-  if (orderId === 'car_phone_mount') return <CarMountIcon className="w-6 h-6 shrink-0" />;
-  if (orderId === 'drone_frame') return <DroneFrameIcon className="w-6 h-6 shrink-0" />;
-  return <TrophyCubeIcon className="w-6 h-6 shrink-0" />;
-}
 
 export function StorageModal() {
   const open = useGameStore((s) => s.storageModalOpen);
@@ -241,58 +232,67 @@ export function StorageModal() {
                 Quick-selling excess prints clears stock for Coins. <strong className="text-emerald-300">Customer Orders</strong> pay much more + Gems!
               </div>
 
-              {visiblePrints.map((order) => {
-                const count = finishedInventory[order.id] ?? 0;
-                const empty = count <= 0;
-                return (
-                  <div
-                    key={order.id}
-                    className={`rounded-xl p-2.5 border flex items-center justify-between gap-2.5 ${
-                      empty
-                        ? 'bg-slate-800/45 border-slate-800'
-                        : order.material === 'petg'
-                          ? 'bg-purple-950/30 border-purple-500/45'
-                          : 'bg-slate-800/90 border-slate-700/80'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <PrintItemIcon orderId={order.id} />
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span className="text-xs font-extrabold text-slate-100 truncate">
-                            {order.name}
-                          </span>
-                          <span
-                            className={`text-[9px] font-extrabold uppercase px-1 rounded ${
-                              order.material === 'petg'
-                                ? 'bg-purple-500/20 text-purple-300'
-                                : 'bg-sky-500/20 text-sky-300'
-                            }`}
-                          >
-                            {order.material}
-                          </span>
-                        </div>
-                        <div className="text-[11px] font-bold tabular-nums text-slate-400">
-                          {count} in stock
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      disabled={empty}
-                      onClick={() => sellFinishedPrint(order.id)}
-                      className={`shrink-0 px-2.5 py-1.5 rounded-lg text-[11px] font-extrabold transition active:scale-95 whitespace-nowrap ${
+              <div className="grid grid-cols-3 gap-2.5">
+                {visiblePrints.map((order) => {
+                  const count = finishedInventory[order.id] ?? 0;
+                  const empty = count <= 0;
+                  const isPetg = order.material === 'petg';
+                  return (
+                    <div
+                      key={order.id}
+                      className={`rounded-xl p-2 border flex flex-col items-center gap-1.5 transition ${
                         empty
-                          ? 'bg-slate-900 text-slate-500 cursor-not-allowed'
-                          : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                          ? 'bg-slate-800/45 border-slate-800'
+                          : isPetg
+                            ? 'bg-purple-950/30 border-purple-500/45'
+                            : 'bg-slate-800/90 border-slate-700/80'
                       }`}
                     >
-                      Sell 1 (+{order.quickSellCoins}c)
-                    </button>
-                  </div>
-                );
-              })}
+                      <div
+                        className={`relative w-full aspect-square rounded-lg border flex items-center justify-center ${
+                          isPetg
+                            ? 'bg-purple-950/55 border-purple-500/35'
+                            : 'bg-slate-900/85 border-slate-700/75'
+                        } ${empty ? 'opacity-55' : ''}`}
+                        title={`${order.name} (${order.material.toUpperCase()})`}
+                      >
+                        <ItemIcon itemId={order.id} size={38} />
+                        <span
+                          className={`absolute bottom-1 right-1 px-1 py-0.5 rounded-md text-[9px] leading-none font-extrabold tabular-nums border ${
+                            empty
+                              ? 'bg-slate-950/85 text-slate-500 border-slate-800'
+                              : isPetg
+                                ? 'bg-purple-500/90 text-white border-purple-300/70'
+                                : 'bg-slate-950/90 text-slate-100 border-slate-600/80'
+                          }`}
+                        >
+                          ×{count}
+                        </span>
+                      </div>
+
+                      <div
+                        className="text-[11px] font-extrabold text-slate-200 truncate w-full text-center leading-tight"
+                        title={order.name}
+                      >
+                        {order.name}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={empty}
+                        onClick={() => sellFinishedPrint(order.id)}
+                        className={`w-full py-1 rounded-lg text-[10px] font-extrabold transition active:scale-95 whitespace-nowrap ${
+                          empty
+                            ? 'bg-slate-900 text-slate-500 cursor-not-allowed'
+                            : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                        }`}
+                      >
+                        Sell (+{order.quickSellCoins}c)
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
             </>
           )}
         </div>

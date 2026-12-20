@@ -15,6 +15,9 @@ export const TEXTURE_KEYS = {
   coin: 'icon_coin',
   gem: 'icon_gem',
   finishedPrint: 'icon_finished_print',
+  cableClip: 'icon_cable_clip',
+  miniPlanter: 'icon_mini_planter',
+  phoneStand: 'icon_phone_stand',
   carMount: 'icon_car_mount',
   droneFrame: 'icon_drone_frame',
   spark: 'fx_spark',
@@ -351,54 +354,85 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     drawLine(g, 32, 27, 32, 44, 0x7dd3fc, 0.9, 0.7);
   });
 
-  // 12. Car Phone Mount (64x64)
-  bakeTexture(scene, TEXTURE_KEYS.carMount, 64, 64, (g) => {
-    fillPoly(g, [[32, 49], [50, 56], [32, 61], [14, 56]], 0x0f172a, 0.22);
-    fillPoly(g, [[18, 48], [32, 42], [46, 48], [32, 54]], 0x334155);
-    fillPoly(g, [[18, 48], [32, 54], [32, 58], [18, 52]], 0x1e293b);
-    fillPoly(g, [[32, 54], [46, 48], [46, 52], [32, 58]], 0x0f172a);
-    fillPoly(g, [[28, 32], [36, 30], [38, 46], [30, 48]], 0xd97706);
-    fillPoly(g, [[28, 32], [33, 31], [34, 47], [30, 48]], 0xfbbf24);
-    fillPoly(g, [[27, 29], [33, 25], [39, 29], [33, 34]], 0x475569);
-    fillPoly(g, [[27, 29], [33, 25], [33, 34]], 0x64748b);
-    fillPoly(g, [[19, 12], [45, 8], [49, 32], [23, 36]], 0x1e293b);
-    fillPoly(g, [[19, 12], [45, 8], [43, 12], [21, 16]], 0x475569);
-    fillPoly(g, [[16, 18], [22, 17], [24, 30], [18, 31]], 0xf59e0b);
-    fillPoly(g, [[16, 18], [20, 17.5], [22, 30.5], [18, 31]], 0xfbbf24);
-    fillPoly(g, [[43, 14], [49, 13], [51, 26], [45, 27]], 0xea580c);
-    fillPoly(g, [[24, 15], [42, 12], [45, 29], [27, 32]], 0x0f172a);
-    fillPoly(g, [[26, 17], [40, 14.5], [42, 27], [28, 29.5]], 0xa855f7, 0.85);
-    fillPoly(g, [[26, 17], [40, 14.5], [33, 23]], 0xc084fc, 0.85);
-    drawLine(g, 24, 15, 42, 12, 0xfde68a, 1.2, 0.8);
-    drawLine(g, 23, 36, 49, 32, 0x64748b, 1.1);
+  // 12a. Cable Clip Icon (cyan/blue U-clamp, 64x64)
+  bakeTexture(scene, TEXTURE_KEYS.cableClip, 64, 64, (g) => {
+    fillPoly(g, [[8, 44], [56, 44], [58, 52], [6, 52]], 0x0369a1);
+    fillPoly(g, [[8, 44], [32, 44], [32, 52], [6, 52]], 0x0284c7);
+    fillPoly(g, [[14, 44], [14, 24], [21, 14], [32, 11], [43, 14], [50, 24], [50, 44]], 0x38bdf8);
+    fillPoly(g, [[14, 44], [14, 24], [21, 14], [32, 11], [32, 44]], 0x7dd3fc);
+    fillPoly(g, [[23, 44], [23, 28], [26, 22], [32, 20], [38, 22], [41, 28], [41, 44]], 0x0f172a);
+    fillPoly(g, [[29, 10], [35, 10], [35, 22], [29, 22]], 0x0f172a);
+    drawLine(g, 17, 23, 26, 15, 0xe0f2fe, 2.2, 0.9);
   });
 
-  // 13. Drone Frame (64x64)
+  // 12b. Mini Planter Icon (emerald pot + green sprout, 64x64)
+  bakeTexture(scene, TEXTURE_KEYS.miniPlanter, 64, 64, (g) => {
+    drawLine(g, 32, 30, 32, 17, 0x16a34a, 3.4);
+    fillPoly(g, [[32, 22], [19, 18], [16, 8], [27, 10]], 0x4ade80);
+    fillPoly(g, [[32, 20], [45, 16], [48, 7], [37, 9]], 0x22c55e);
+    fillPoly(g, [[16, 30], [32, 26], [48, 30], [32, 34]], 0x1e293b);
+    fillPoly(g, [[13, 28], [51, 28], [49, 35], [15, 35]], 0x0d9488);
+    fillPoly(g, [[13, 28], [32, 28], [32, 35], [15, 35]], 0x2dd4bf);
+    fillPoly(g, [[16, 35], [48, 35], [42, 56], [22, 56]], 0x0f766e);
+    fillPoly(g, [[16, 35], [32, 35], [32, 56], [22, 56]], 0x14b8a6);
+    fillPoly(g, [[16, 35], [32, 43], [22, 56]], 0x34d399);
+    fillPoly(g, [[48, 35], [32, 43], [42, 56]], 0x115e59);
+    drawLine(g, 14, 29, 32, 29, 0x99f6e4, 1.8);
+  });
+
+  // 12c. Phone Stand Icon (purple/indigo cradle, 64x64)
+  bakeTexture(scene, TEXTURE_KEYS.phoneStand, 64, 64, (g) => {
+    fillPoly(g, [[10, 48], [54, 48], [56, 55], [8, 55]], 0x3730a3);
+    fillPoly(g, [[10, 48], [34, 48], [34, 55], [8, 55]], 0x4f46e5);
+    fillPoly(g, [[22, 48], [38, 20], [46, 23], [31, 48]], 0x4338ca);
+    fillPoly(g, [[24, 10], [44, 10], [34, 45], [14, 45]], 0x6366f1);
+    fillPoly(g, [[24, 10], [36, 10], [26, 45], [14, 45]], 0x818cf8);
+    fillPoly(g, [[26, 14], [40, 14], [32, 40], [18, 40]], 0x0f172a);
+    fillPoly(g, [[27, 16], [38, 16], [35, 26], [24, 26]], 0xa5b4fc, 0.34);
+    fillPoly(g, [[11, 42], [36, 42], [38, 48], [13, 48]], 0xa5b4fc);
+    drawLine(g, 24, 11, 43, 11, 0xe0e7ff, 1.8);
+  });
+
+  // 12. Car Phone Mount (amber/orange vent-clip bracket, 64x64)
+  bakeTexture(scene, TEXTURE_KEYS.carMount, 64, 64, (g) => {
+    fillPoly(g, [[25, 44], [39, 44], [42, 56], [22, 56]], 0x334155);
+    fillPoly(g, [[25, 44], [32, 44], [32, 56], [22, 56]], 0x475569);
+    fillPoly(g, [[28, 34], [36, 34], [36, 46], [28, 46]], 0xd97706);
+    fillPoly(g, [[8, 18], [19, 18], [19, 38], [11, 42], [8, 36]], 0xfbbf24);
+    fillPoly(g, [[45, 18], [56, 18], [56, 36], [53, 42], [45, 38]], 0xf97316);
+    fillPoly(g, [[18, 12], [46, 12], [46, 42], [18, 42]], 0x1e293b);
+    strokePoly(g, [[18, 12], [46, 12], [46, 42], [18, 42]], 0xf59e0b, 2.4);
+    fillPoly(g, [[21, 15], [43, 15], [21, 36]], 0x334155);
+    fillPoly(g, [[32, 21], [38, 27], [32, 33], [26, 27]], 0xf59e0b);
+    fillPoly(g, [[32, 24], [35, 27], [32, 30], [29, 27]], 0x0f172a);
+    fillPoly(g, [[18, 40], [27, 40], [27, 45], [18, 45]], 0xfbbf24);
+    fillPoly(g, [[37, 40], [46, 40], [46, 45], [37, 45]], 0xf97316);
+  });
+
+  // 13. Drone Frame (rose/red symmetrical X-quadcopter, 64x64)
   bakeTexture(scene, TEXTURE_KEYS.droneFrame, 64, 64, (g) => {
-    fillPoly(g, [[32, 46], [54, 54], [32, 60], [10, 54]], 0x0f172a, 0.2);
-    fillPoly(g, [[13, 22], [26, 28], [24, 32], [11, 26]], 0x475569);
-    fillPoly(g, [[51, 22], [38, 28], [40, 32], [53, 26]], 0x334155);
-    fillPoly(g, [[11, 40], [26, 33], [28, 37], [13, 44]], 0x64748b);
-    fillPoly(g, [[53, 40], [38, 33], [36, 37], [51, 44]], 0x475569);
-    fillPoly(g, [[12, 18], [20, 22], [12, 26], [4, 22]], 0xf59e0b);
-    strokePoly(g, [[12, 18], [20, 22], [12, 26], [4, 22]], 0x78350f, 0.9);
-    fillPoly(g, [[12, 20], [16, 22], [12, 24], [8, 22]], 0x0f172a);
-    fillPoly(g, [[52, 18], [60, 22], [52, 26], [44, 22]], 0xd97706);
-    strokePoly(g, [[52, 18], [60, 22], [52, 26], [44, 22]], 0x78350f, 0.9);
-    fillPoly(g, [[52, 20], [56, 22], [52, 24], [48, 22]], 0x0f172a);
-    fillPoly(g, [[12, 36], [20, 40], [12, 44], [4, 40]], 0xfbbf24);
-    strokePoly(g, [[12, 36], [20, 40], [12, 44], [4, 40]], 0x78350f, 0.9);
-    fillPoly(g, [[12, 38], [16, 40], [12, 42], [8, 40]], 0x0f172a);
-    fillPoly(g, [[52, 36], [60, 40], [52, 44], [44, 40]], 0xf59e0b);
-    strokePoly(g, [[52, 36], [60, 40], [52, 44], [44, 40]], 0x78350f, 0.9);
-    fillPoly(g, [[52, 38], [56, 40], [52, 42], [48, 40]], 0x0f172a);
-    fillPoly(g, [[21, 31], [32, 37], [32, 42], [21, 36]], 0x1e293b);
-    fillPoly(g, [[32, 37], [43, 31], [43, 36], [32, 42]], 0x0f172a);
-    fillPoly(g, [[32, 25], [43, 31], [32, 37], [21, 31]], 0x7e22ce);
-    fillPoly(g, [[32, 22], [40, 30], [32, 33], [24, 30]], 0xc084fc);
-    fillPoly(g, [[32, 22], [40, 30], [32, 33]], 0x9333ea);
-    fillPoly(g, [[29, 34], [35, 34], [32, 38]], 0xfbbf24);
-    drawLine(g, 24, 30, 32, 22, 0xf3e8ff, 1.1, 0.85);
+    drawLine(g, 14, 14, 50, 50, 0x475569, 6.5);
+    drawLine(g, 50, 14, 14, 50, 0x334155, 6.5);
+    const rings: [number, number, number][] = [
+      [14, 14, 0xfb7185],
+      [50, 14, 0xf43f5e],
+      [14, 50, 0xf43f5e],
+      [50, 50, 0xe11d48],
+    ];
+    for (const [cx, cy, strokeCol] of rings) {
+      g.fillStyle(0x0f172a, 1);
+      g.fillCircle(cx * TEX_SCALE, cy * TEX_SCALE, 9 * TEX_SCALE);
+      g.lineStyle(3.2 * TEX_SCALE, strokeCol, 1);
+      g.strokeCircle(cx * TEX_SCALE, cy * TEX_SCALE, 9 * TEX_SCALE);
+      g.fillStyle(0xfda4af, 1);
+      g.fillCircle(cx * TEX_SCALE, cy * TEX_SCALE, 2.8 * TEX_SCALE);
+    }
+    fillPoly(g, [[24, 20], [40, 20], [44, 24], [44, 40], [40, 44], [24, 44], [20, 40], [20, 24]], 0x1e293b);
+    strokePoly(g, [[24, 20], [40, 20], [44, 24], [44, 40], [40, 44], [24, 44], [20, 40], [20, 24]], 0xfb7185, 2.0);
+    fillPoly(g, [[32, 24], [40, 32], [32, 40], [24, 32]], 0xf43f5e);
+    fillPoly(g, [[32, 24], [40, 32], [24, 32]], 0xfda4af);
+    g.fillStyle(0x0f172a, 1);
+    g.fillCircle(32 * TEX_SCALE, 32 * TEX_SCALE, 2.6 * TEX_SCALE);
   });
 
   // 14. Low-poly diamond spark particle (16x16)

@@ -55,6 +55,9 @@ function getPickupTextureKey(entity: MachineEntity): string {
     return entity.job?.material === 'petg' ? TEXTURE_KEYS.spoolPetg : TEXTURE_KEYS.spool;
   }
   const orderId: OrderId | undefined = entity.job?.orderId;
+  if (orderId === 'cable_clip') return TEXTURE_KEYS.cableClip;
+  if (orderId === 'mini_planter') return TEXTURE_KEYS.miniPlanter;
+  if (orderId === 'phone_stand') return TEXTURE_KEYS.phoneStand;
   if (orderId === 'car_phone_mount') return TEXTURE_KEYS.carMount;
   if (orderId === 'drone_frame') return TEXTURE_KEYS.droneFrame;
   return TEXTURE_KEYS.finishedPrint;
@@ -1108,10 +1111,16 @@ export class PrintFarmScene extends Phaser.Scene {
           ? 0xc084fc
           : desiredTex === TEXTURE_KEYS.spool
             ? 0x22d3ee
-            : desiredTex === TEXTURE_KEYS.droneFrame
-              ? 0xa855f7
-              : 0xfbbf24;
-      v.pickupGlow.setFillStyle(glowHex, 0.28);
+            : desiredTex === TEXTURE_KEYS.cableClip
+              ? 0x38bdf8
+              : desiredTex === TEXTURE_KEYS.miniPlanter
+                ? 0x34d399
+                : desiredTex === TEXTURE_KEYS.phoneStand
+                  ? 0x818cf8
+                  : desiredTex === TEXTURE_KEYS.droneFrame
+                    ? 0xfb7185
+                    : 0xfbbf24;
+      v.pickupGlow.setFillStyle(glowHex, 0.34);
     }
 
     const status: MachineStatus = !entity.job

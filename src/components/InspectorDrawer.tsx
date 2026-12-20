@@ -18,10 +18,9 @@ import {
   getMachineStatus,
   useGameStore,
 } from '../store/gameStore';
+import { ItemIcon } from '../assets/itemIcons';
 import {
-  CarMountIcon,
   CoinIcon,
-  DroneFrameIcon,
   PetgSpoolIcon,
   PrinterIcon,
   RecyclerIcon,
@@ -47,6 +46,7 @@ export function InspectorDrawer() {
   const coins = useGameStore((s) => s.coins);
   const filament = useGameStore((s) => s.filament);
   const maxFilament = useGameStore((s) => s.maxFilament);
+  const finishedInventory = useGameStore((s) => s.finishedInventory);
   const recyclerTechLevel = useGameStore((s) => s.recyclerTechLevel);
   const petgUnlocked = useGameStore((s) => s.petgUnlocked);
   const inspectorTab = useGameStore((s) => s.inspectorTab);
@@ -343,6 +343,7 @@ export function InspectorDrawer() {
                 const scaled = getOrderStatsForLevel(order, printerLevel);
                 const levelLocked = printerLevel < order.minPrinterLevel;
                 const stockForMat = filament[order.material] ?? 0;
+                const currentStock = finishedInventory[order.id] ?? 0;
                 const missingFilament = stockForMat < order.filamentCost;
                 const canStart = status === 'idle' && !levelLocked && !missingFilament;
 
@@ -352,7 +353,7 @@ export function InspectorDrawer() {
                     type="button"
                     disabled={!canStart}
                     onClick={() => startPrintOrder(machine.row, machine.col, order.id)}
-                    className={`w-full flex items-center justify-between gap-2 p-2.5 rounded-xl border text-left transition active:scale-[0.98] ${
+                    className={`w-full flex items-center gap-2.5 p-2 rounded-xl border text-left transition active:scale-[0.98] ${
                       canStart
                         ? order.material === 'petg'
                           ? 'bg-purple-950/35 hover:bg-purple-900/45 border-purple-500/50'
@@ -360,35 +361,33 @@ export function InspectorDrawer() {
                         : 'bg-slate-800/75 border-slate-800 cursor-not-allowed'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        {order.id === 'car_phone_mount' ? (
-                          <CarMountIcon className="w-4 h-4 shrink-0" />
-                        ) : order.id === 'drone_frame' ? (
-                          <DroneFrameIcon className="w-4 h-4 shrink-0" />
-                        ) : (
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: order.accentColor }}
-                          />
-                        )}
-                        <span
-                          className={`text-xs font-extrabold truncate ${
-                            canStart ? 'text-slate-100' : 'text-slate-400'
-                          }`}
-                        >
-                          {order.name}
-                        </span>
+                    <div
+                      className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${
+                        order.material === 'petg'
+                          ? 'bg-purple-950/60 border-purple-500/40'
+                          : 'bg-slate-900/90 border-slate-700/80'
+                      } ${canStart ? '' : 'opacity-70'}`}
+                    >
+                      <ItemIcon itemId={order.id} size={26} />
+                    </div>
+
+                    <div className="min-w-0 flex-1">
+                      <div
+                        className={`text-xs font-extrabold truncate leading-tight ${
+                          canStart ? 'text-slate-100' : 'text-slate-400'
+                        }`}
+                      >
+                        {order.name}
                       </div>
 
                       {levelLocked ? (
-                        <div className="mt-1 inline-block text-[10px] font-extrabold text-amber-300 bg-amber-950/70 border border-amber-500/40 rounded px-1.5 py-0.5">
+                        <div className="mt-1 inline-block text-[9px] font-extrabold text-amber-300 bg-amber-950/70 border border-amber-500/40 rounded px-1.5 py-0.5">
                           Requires Printer Lv.{order.minPrinterLevel}
                         </div>
                       ) : (
-                        <div className="flex items-center gap-2 mt-1 text-[11px] font-semibold">
+                        <div className="flex items-center gap-1.5 mt-0.5 text-[10px] font-semibold">
                           <span
-                            className={`inline-flex items-center gap-0.5 tabular-nums ${
+                            className={`inline-flex items-center gap-0.5 tabular-nums whitespace-nowrap ${
                               missingFilament
                                 ? 'text-rose-400'
                                 : order.material === 'petg'
@@ -401,7 +400,7 @@ export function InspectorDrawer() {
                             ) : (
                               <SpoolIcon className="w-3 h-3" />
                             )}
-                            {order.filamentCost}g {order.material.toUpperCase()}
+                            {order.filamentCost}g
                           </span>
                           <span className="text-slate-600">•</span>
                           <span className={canStart ? 'text-slate-300' : 'text-slate-500'}>
@@ -411,11 +410,20 @@ export function InspectorDrawer() {
                       )}
                     </div>
 
-                    <div className={`shrink-0 flex flex-col items-end gap-0.5 ${canStart ? '' : 'opacity-60'}`}>
-                      <span className="text-[11px] font-extrabold text-slate-200">+1 Stock</span>
+                    <div className={`shrink-0 flex flex-col items-end gap-0.5 ${canStart ? '' : 'opacity-65'}`}>
+                      <span
+                        className={`text-[10px] font-extrabold tabular-nums px-1.5 py-0.5 rounded-md border ${
+                          currentStock > 0
+                            ? 'bg-slate-900/90 text-slate-200 border-slate-600/80'
+                            : 'bg-slate-900/60 text-slate-400 border-slate-800'
+                        }`}
+                        title={`${currentStock} currently in stock`}
+                      >
+                        {currentStock > 0 ? `×${currentStock}` : '+1'}
+                      </span>
                       {scaled.tipCoins > 0 && !levelLocked && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-amber-300">
-                          <CoinIcon className="w-3 h-3" />+{scaled.tipCoins} tip
+                        <span className="inline-flex items-center gap-0.5 text-[9px] font-extrabold text-amber-300">
+                          <CoinIcon className="w-2.5 h-2.5" />+{scaled.tipCoins}
                         </span>
                       )}
                     </div>
