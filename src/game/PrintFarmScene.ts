@@ -2,6 +2,7 @@ import Phaser from 'phaser';
 import {
   GRID_COLS,
   GRID_ROWS,
+  MAX_MACHINE_LEVEL,
   TILE_H,
   TILE_W,
   type MachineType,
@@ -22,8 +23,15 @@ interface MachineVisual {
   type: MachineType;
   row: number;
   col: number;
+  level: number;
+  autoHopper: boolean;
   sprite: Phaser.GameObjects.Image;
   statusDot: Phaser.GameObjects.Graphics;
+  autoBeacon: Phaser.GameObjects.Graphics;
+  autoRing: Phaser.GameObjects.Ellipse;
+  levelBadgeBg: Phaser.GameObjects.Graphics;
+  levelBadgeText: Phaser.GameObjects.Text;
+  fullTag: Phaser.GameObjects.Text;
   barBg: Phaser.GameObjects.Graphics;
   barFill: Phaser.GameObjects.Graphics;
   barText: Phaser.GameObjects.Text;
@@ -33,6 +41,7 @@ interface MachineVisual {
   bobTween: Phaser.Tweens.Tween | null;
   glowTween: Phaser.Tweens.Tween | null;
   idleDotTween: Phaser.Tweens.Tween | null;
+  autoTween: Phaser.Tweens.Tween | null;
   lastStatus: MachineStatus;
   baseScale: number;
 }
@@ -48,6 +57,7 @@ export class PrintFarmScene extends Phaser.Scene {
   private highlightTiles: Phaser.GameObjects.Image[][] = [];
   private highlightPulseTween: Phaser.Tweens.Tween | null = null;
   private hoverDiamond!: Phaser.GameObjects.Graphics;
+  private selectionDiamond!: Phaser.GameObjects.Graphics;
 
   private machineVisuals = new Map<string, MachineVisual>();
   private spawnedFeedbackIds = new Set<number>();
@@ -66,6 +76,7 @@ export class PrintFarmScene extends Phaser.Scene {
 
     this.backdrop = this.add.graphics().setDepth(-300);
     this.slabGraphics = this.add.graphics().setDepth(-200);
+    this.selectionDiamond = this.add.graphics().setDepth(-45);
     this.hoverDiamond = this.add.graphics().setDepth(-40);
 
     this.createFloorGrid();
@@ -124,10 +135,12 @@ export class PrintFarmScene extends Phaser.Scene {
   }
 
   private handleResize(): void {
+    if (this.isDestroyed) return;
     this.computeLayout();
     this.drawBackdropAndSlab();
     this.layoutFloorGrid();
     this.machineVisuals.forEach((v) => this.positionMachineVisual(v, false));
+    this.drawSelectionHighlight();
     this.drawHoverHighlight();
   }
 
@@ -138,7 +151,8 @@ export class PrintFarmScene extends Phaser.Scene {
     const totalGridW = GRID_COLS * TILE_W;
     const totalGridH = GRID_ROWS * TILE_H;
 
-    const maxW = w * 0.62;
+    // Zoomed-out 16:9 landscape fit with room for HUD, bottom bar, and right inspector drawer
+    const maxW = w * 0.58;
     const maxH = h * 0.54;
     this.gridScale = Math.min(maxW / totalGridW, maxH / (totalGridH + 125));
 
@@ -172,7 +186,6 @@ export class PrintFarmScene extends Phaser.Scene {
     const h = this.scale.height;
 
     this.backdrop.clear();
-    // Subtle layered slate gradient bands for a sleek studio-garage atmosphere
     this.backdrop.fillGradientStyle(0x0f172a, 0x0f172a, 0x1e293b, 0x172033, 1);
     this.backdrop.fillRect(0, 0, w, h);
 
@@ -248,7 +261,7 @@ export class PrintFarmScene extends Phaser.Scene {
     this.slabGraphics.closePath();
     this.slabGraphics.fillPath();
 
-    // Subtle safety stripe accent along bottom slab rim
+    // Safety stripe accent along bottom slab rim
     const stripeH = Math.max(3, 5 * this.gridScale);
     this.slabGraphics.fillStyle(0xf97316, 0.85);
     this.slabGraphics.beginPath();
@@ -312,6 +325,29 @@ export class PrintFarmScene extends Phaser.Scene {
     }
   }
 
+  private drawSelectionHighlight(): void {
+    this.selectionDiamond.clear();
+    const sel = useGameStore.getState().selectedMachineCoords;
+    if (!sel) return;
+    const pos = this.isoToScreen(sel.row, sel.col);
+    const hw = TILE_W * 0.49 * this.gridScale;
+    const hh = TILE_H * 0.49 * this.gridScale;
+    const entity = useGameStore.getState().grid[sel.row][sel.col];
+    const color = entity?.type === 'recycler' ? 0x2dd4bf : 0xfb923c;
+
+    this.selectionDiamond.fillStyle(color, 0.2);
+    this.selectionDiamond.beginPath();
+    this.selectionDiamond.moveTo(pos.x, pos.y - hh);
+    this.selectionDiamond.lineTo(pos.x + hw, pos.y);
+    this.selectionDiamond.lineTo(pos.x, pos.y + hh);
+    this.selectionDiamond.lineTo(pos.x - hw, pos.y);
+    this.selectionDiamond.closePath();
+    this.selectionDiamond.fillPath();
+
+    this.selectionDiamond.lineStyle(2.5, color, 0.95);
+    this.selectionDiamond.strokePath();
+  }
+
   private drawHoverHighlight(): void {
     this.hoverDiamond.clear();
     if (!this.hoveredTile) return;
@@ -319,7 +355,6 @@ export class PrintFarmScene extends Phaser.Scene {
     const state = useGameStore.getState();
     const cell = state.grid[row][col];
 
-    // Show subtle white hover diamond when hovering an interactive tile
     if (!state.buildMode && !cell) return;
     if (state.buildMode && cell) return;
 
@@ -345,11 +380,13 @@ export class PrintFarmScene extends Phaser.Scene {
     if (result.action === 'collected' && cell) {
       this.spawnBurst(row, col, cell.type === 'recycler' ? 0x38bdf8 : 0xfbbf24);
       this.popMachineBounce(cell.id);
+    } else if (result.action === 'storage_full' && cell) {
+      this.popMachineBounce(cell.id, 1.07);
     } else if (result.action === 'started_recycle' && cell) {
       this.popMachineBounce(cell.id);
     } else if (result.action === 'placed' && cell) {
       this.spawnBurst(row, col, 0x34d399);
-    } else if (result.action === 'opened_order_modal' && cell) {
+    } else if (result.action === 'selected_machine' && cell) {
       this.popMachineBounce(cell.id);
     } else if (result.action === 'busy' && cell) {
       this.popMachineBounce(cell.id, 1.05);
@@ -357,7 +394,7 @@ export class PrintFarmScene extends Phaser.Scene {
   }
 
   private syncFromStore(): void {
-    if (this.isDestroyed || !this.sys || !this.sys.isActive()) return;
+    if (this.isDestroyed || !this.sys || !this.add) return;
     const state = useGameStore.getState();
 
     // Update build-mode highlights
@@ -373,8 +410,11 @@ export class PrintFarmScene extends Phaser.Scene {
       this.drawHoverHighlight();
     }
 
+    this.drawSelectionHighlight();
+
     // Reconcile machine sprites
     const activeIds = new Set<string>();
+    const now = Date.now();
     for (let r = 0; r < GRID_ROWS; r++) {
       for (let c = 0; c < GRID_COLS; c++) {
         const entity = state.grid[r][c];
@@ -385,7 +425,7 @@ export class PrintFarmScene extends Phaser.Scene {
           visual = this.createMachineVisual(entity);
           this.machineVisuals.set(entity.id, visual);
         }
-        this.applyMachineState(visual, entity, Date.now());
+        this.applyMachineState(visual, entity, now, state.filament >= state.maxFilament);
       }
     }
 
@@ -407,7 +447,7 @@ export class PrintFarmScene extends Phaser.Scene {
       for (const item of toSpawn) {
         useGameStore.getState().consumeFeedback(item.id);
       }
-      if (this.spawnedFeedbackIds.size > 100) {
+      if (this.spawnedFeedbackIds.size > 120) {
         this.spawnedFeedbackIds.clear();
       }
     }
@@ -425,7 +465,6 @@ export class PrintFarmScene extends Phaser.Scene {
     sprite.setScale(baseScale);
     sprite.setDepth(entity.row + entity.col);
 
-    // Interactive hit area on the upper body of the machine so tall machines are easy to tap
     sprite.setInteractive({ useHandCursor: true });
     sprite.on('pointerdown', (
       _pointer: Phaser.Input.Pointer,
@@ -439,6 +478,28 @@ export class PrintFarmScene extends Phaser.Scene {
 
     const statusDot = this.add.graphics();
     statusDot.setDepth(115 + entity.row + entity.col);
+
+    const autoRing = this.add.ellipse(0, 0, 14, 14, 0x22d3ee, 0.35);
+    autoRing.setDepth(104 + entity.row + entity.col);
+    autoRing.setVisible(false);
+
+    const autoBeacon = this.add.graphics();
+    autoBeacon.setDepth(105 + entity.row + entity.col);
+    autoBeacon.setVisible(false);
+
+    const levelBadgeBg = this.add.graphics();
+    levelBadgeBg.setDepth(106 + entity.row + entity.col);
+    levelBadgeBg.setVisible(false);
+
+    const levelBadgeText = this.add.text(0, 0, '', {
+      fontFamily: 'Inter, system-ui, sans-serif',
+      fontSize: '9px',
+      fontStyle: '800',
+      color: '#f8fafc',
+    });
+    levelBadgeText.setOrigin(0.5, 0.5);
+    levelBadgeText.setDepth(107 + entity.row + entity.col);
+    levelBadgeText.setVisible(false);
 
     const barBg = this.add.graphics();
     barBg.setDepth(110 + entity.row + entity.col);
@@ -486,13 +547,32 @@ export class PrintFarmScene extends Phaser.Scene {
       this.onTilePressed(entity.row, entity.col);
     });
 
+    const fullTag = this.add.text(0, 0, 'FULL', {
+      fontFamily: 'Inter, system-ui, sans-serif',
+      fontSize: '9px',
+      fontStyle: '800',
+      color: '#fef2f2',
+      backgroundColor: '#dc2626',
+      padding: { x: 4, y: 1 },
+    });
+    fullTag.setOrigin(0.5, 1);
+    fullTag.setDepth(122 + entity.row + entity.col);
+    fullTag.setVisible(false);
+
     const visual: MachineVisual = {
       id: entity.id,
       type: entity.type,
       row: entity.row,
       col: entity.col,
+      level: entity.level,
+      autoHopper: entity.autoHopper,
       sprite,
       statusDot,
+      autoBeacon,
+      autoRing,
+      levelBadgeBg,
+      levelBadgeText,
+      fullTag,
       barBg,
       barFill,
       barText,
@@ -502,12 +582,74 @@ export class PrintFarmScene extends Phaser.Scene {
       bobTween: null,
       glowTween: null,
       idleDotTween: null,
+      autoTween: null,
       lastStatus: 'idle',
       baseScale,
     };
 
     this.positionMachineVisual(visual, true);
     return visual;
+  }
+
+  private drawLevelBadge(v: MachineVisual): void {
+    v.levelBadgeBg.clear();
+    if (v.level < 2) {
+      v.levelBadgeBg.setVisible(false);
+      v.levelBadgeText.setVisible(false);
+      return;
+    }
+    const pos = this.isoToScreen(v.row, v.col);
+    const bx = pos.x + 28 * this.gridScale;
+    const by = pos.y + 8 * this.gridScale;
+    const isMax = v.level >= MAX_MACHINE_LEVEL;
+    const bgHex = isMax ? 0xf59e0b : v.type === 'recycler' ? 0x0f766e : 0xc2410c;
+    const borderHex = isMax ? 0xfef08a : v.type === 'recycler' ? 0x5eead4 : 0xfdba74;
+    const w = 28;
+    const h = 15;
+
+    v.levelBadgeBg.fillStyle(bgHex, 0.96);
+    v.levelBadgeBg.fillRoundedRect(bx - w * 0.5, by - h * 0.5, w, h, 4);
+    v.levelBadgeBg.lineStyle(1.2, borderHex, 0.95);
+    v.levelBadgeBg.strokeRoundedRect(bx - w * 0.5, by - h * 0.5, w, h, 4);
+    v.levelBadgeBg.setVisible(true);
+
+    v.levelBadgeText.setPosition(bx, by);
+    v.levelBadgeText.setText(`Lv.${v.level}`);
+    v.levelBadgeText.setColor(isMax ? '#0f172a' : '#f8fafc');
+    v.levelBadgeText.setVisible(true);
+  }
+
+  private drawAutoBeacon(v: MachineVisual): void {
+    v.autoBeacon.clear();
+    if (v.type !== 'recycler' || !v.autoHopper) {
+      v.autoBeacon.setVisible(false);
+      v.autoRing.setVisible(false);
+      v.autoTween?.stop();
+      v.autoTween = null;
+      return;
+    }
+    const pos = this.isoToScreen(v.row, v.col);
+    const ax = pos.x - 28 * this.gridScale;
+    const ay = pos.y + 6 * this.gridScale;
+
+    v.autoRing.setPosition(ax, ay);
+    v.autoRing.setVisible(true);
+    v.autoBeacon.fillStyle(0x0f172a, 0.9);
+    v.autoBeacon.fillCircle(ax, ay, 5.5);
+    v.autoBeacon.fillStyle(0x22d3ee, 1);
+    v.autoBeacon.fillCircle(ax, ay, 3.6);
+    v.autoBeacon.setVisible(true);
+
+    if (!v.autoTween) {
+      v.autoTween = this.tweens.add({
+        targets: v.autoRing,
+        scale: { from: 0.7, to: 1.55 },
+        alpha: { from: 0.6, to: 0.05 },
+        duration: 1100,
+        repeat: -1,
+        ease: 'Sine.easeOut',
+      });
+    }
   }
 
   private positionMachineVisual(visual: MachineVisual, animateDropIn: boolean): void {
@@ -538,8 +680,8 @@ export class PrintFarmScene extends Phaser.Scene {
     visual.pickup.setScale((0.72 * this.gridScale) / TEX_SCALE);
     visual.pickupGlow.setPosition(pos.x, pickupY);
     visual.pickupGlow.setSize(46 * this.gridScale, 46 * this.gridScale);
+    visual.fullTag.setPosition(pos.x, pickupY - 22 * this.gridScale);
 
-    // Subtle idle dot indicating machine is ready to start
     visual.statusDot.clear();
     const dotColor = visual.type === 'recycler' ? 0x2dd4bf : 0xfb923c;
     visual.statusDot.fillStyle(0x0f172a, 0.75);
@@ -547,11 +689,13 @@ export class PrintFarmScene extends Phaser.Scene {
     visual.statusDot.fillStyle(dotColor, 1);
     visual.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 4.8);
 
-    // Update text position
     visual.barText.setPosition(pos.x, pos.y - headOffsetY - 10 * this.gridScale);
     visual.barText.setFontSize(
       `${Math.max(10, Math.round(11 * Math.max(0.85, this.gridScale * 1.15)))}px`,
     );
+
+    this.drawLevelBadge(visual);
+    this.drawAutoBeacon(visual);
   }
 
   private destroyMachineVisual(v: MachineVisual): void {
@@ -559,8 +703,14 @@ export class PrintFarmScene extends Phaser.Scene {
     v.bobTween?.stop();
     v.glowTween?.stop();
     v.idleDotTween?.stop();
+    v.autoTween?.stop();
     v.sprite.destroy();
     v.statusDot.destroy();
+    v.autoBeacon.destroy();
+    v.autoRing.destroy();
+    v.levelBadgeBg.destroy();
+    v.levelBadgeText.destroy();
+    v.fullTag.destroy();
     v.barBg.destroy();
     v.barFill.destroy();
     v.barText.destroy();
@@ -593,7 +743,25 @@ export class PrintFarmScene extends Phaser.Scene {
     v.sprite.setScale(v.baseScale);
   }
 
-  private applyMachineState(v: MachineVisual, entity: MachineEntity, now: number): void {
+  private applyMachineState(
+    v: MachineVisual,
+    entity: MachineEntity,
+    now: number,
+    storageFull: boolean,
+  ): void {
+    // Keep level badge & auto-hopper beacon synced
+    if (v.level !== entity.level) {
+      v.level = entity.level;
+      this.drawLevelBadge(v);
+      this.popMachineBounce(v.id, 1.13);
+      this.spawnBurst(v.row, v.col, entity.type === 'recycler' ? 0x2dd4bf : 0xfbbf24);
+    }
+    if (v.autoHopper !== entity.autoHopper) {
+      v.autoHopper = entity.autoHopper;
+      this.drawAutoBeacon(v);
+      this.spawnBurst(v.row, v.col, 0x22d3ee);
+    }
+
     const status = getMachineStatus(entity, now);
     const pos = this.isoToScreen(entity.row, entity.col);
     const headOffsetY = (entity.type === 'recycler' ? 78 : 90) * this.gridScale;
@@ -608,6 +776,7 @@ export class PrintFarmScene extends Phaser.Scene {
         v.barText.setVisible(false);
         v.pickup.setVisible(false);
         v.pickupGlow.setVisible(false);
+        v.fullTag.setVisible(false);
         v.statusDot.setVisible(true);
         v.statusDot.setAlpha(1);
         v.idleDotTween = this.tweens.add({
@@ -622,11 +791,11 @@ export class PrintFarmScene extends Phaser.Scene {
         v.statusDot.setVisible(false);
         v.pickup.setVisible(false);
         v.pickupGlow.setVisible(false);
+        v.fullTag.setVisible(false);
         v.barBg.setVisible(true);
         v.barFill.setVisible(true);
         v.barText.setVisible(true);
 
-        // Subtle 2% vertical squash-and-stretch hum tween
         v.humTween = this.tweens.add({
           targets: v.sprite,
           scaleY: v.baseScale * 1.02,
@@ -637,7 +806,6 @@ export class PrintFarmScene extends Phaser.Scene {
           ease: 'Sine.easeInOut',
         });
       } else {
-        // ready!
         v.statusDot.setVisible(false);
         v.barBg.setVisible(false);
         v.barFill.setVisible(false);
@@ -667,6 +835,13 @@ export class PrintFarmScene extends Phaser.Scene {
           ease: 'Sine.easeInOut',
         });
       }
+    }
+
+    // Show crisp "FULL" tag when a ready recycler is blocked by storage capacity
+    const isBlockedFull = status === 'ready' && entity.type === 'recycler' && storageFull;
+    v.fullTag.setVisible(isBlockedFull);
+    if (isBlockedFull) {
+      v.fullTag.setPosition(pos.x, v.pickup.y - 20 * this.gridScale);
     }
 
     if (status === 'working' && entity.job) {
@@ -743,16 +918,17 @@ export class PrintFarmScene extends Phaser.Scene {
   }
 
   update(): void {
-    // Timestamp-driven progress bar updates (no frame-tick accumulation!)
+    if (this.isDestroyed) return;
     const now = Date.now();
     const state = useGameStore.getState();
+    const storageFull = state.filament >= state.maxFilament;
     for (let r = 0; r < GRID_ROWS; r++) {
       for (let c = 0; c < GRID_COLS; c++) {
         const entity = state.grid[r][c];
         if (!entity) continue;
         const visual = this.machineVisuals.get(entity.id);
         if (visual) {
-          this.applyMachineState(visual, entity, now);
+          this.applyMachineState(visual, entity, now, storageFull);
         }
       }
     }

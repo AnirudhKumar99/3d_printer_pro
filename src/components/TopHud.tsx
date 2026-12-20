@@ -1,4 +1,4 @@
-import { SELL_FILAMENT_BUNDLE } from '../config/gameConfig';
+import { SELL_FILAMENT_BUNDLE, getRackUpgradeCost } from '../config/gameConfig';
 import { useGameStore } from '../store/gameStore';
 import { CoinIcon, GemIcon, SpoolIcon } from './Icons';
 
@@ -6,10 +6,17 @@ export function TopHud() {
   const coins = useGameStore((s) => s.coins);
   const gems = useGameStore((s) => s.gems);
   const filament = useGameStore((s) => s.filament);
+  const maxFilament = useGameStore((s) => s.maxFilament);
+  const rackLevel = useGameStore((s) => s.rackLevel);
   const sellFilament = useGameStore((s) => s.sellFilament);
+  const upgradeStorageRack = useGameStore((s) => s.upgradeStorageRack);
   const resetGame = useGameStore((s) => s.resetGame);
 
   const canSell = filament >= SELL_FILAMENT_BUNDLE.grams;
+  const rackCost = getRackUpgradeCost(rackLevel);
+  const canUpgradeRack = coins >= rackCost;
+  const isFull = filament >= maxFilament;
+  const isNearFull = !isFull && filament >= maxFilament * 0.85;
 
   const handleReset = () => {
     if (window.confirm('Reset PrintFarm progress back to starter garage?')) {
@@ -19,12 +26,12 @@ export function TopHud() {
 
   return (
     <header className="pointer-events-none absolute top-0 inset-x-0 z-20 px-4 safe-top flex items-center justify-between gap-2 flex-wrap">
-      {/* Title + Resource Pills */}
+      {/* Title + Resource Pills + Storage Rack Upgrade */}
       <div className="pointer-events-auto flex items-center gap-2 flex-wrap">
-        <div className="hidden sm:flex items-center gap-1.5 mr-1">
+        <div className="hidden lg:flex items-center gap-1.5 mr-1">
           <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]" />
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300/90">
-            PrintFarm · Tier 1
+            PrintFarm
           </span>
         </div>
 
@@ -38,10 +45,41 @@ export function TopHud() {
           <span className="text-sm font-bold tabular-nums text-cyan-200">{gems}</span>
         </div>
 
-        <div className="flex items-center gap-1.5 bg-slate-900/85 backdrop-blur-md border border-slate-700/80 rounded-full px-2.5 py-1 shadow-lg">
+        <div
+          className={`flex items-center gap-1.5 backdrop-blur-md border rounded-full px-2.5 py-1 shadow-lg transition ${
+            isFull
+              ? 'bg-rose-950/90 border-rose-500/80'
+              : isNearFull
+                ? 'bg-amber-950/85 border-amber-500/70'
+                : 'bg-slate-900/85 border-slate-700/80'
+          }`}
+        >
           <SpoolIcon className="w-4.5 h-4.5 shrink-0" />
-          <span className="text-sm font-bold tabular-nums text-sky-300">{filament}g</span>
+          <span
+            className={`text-sm font-bold tabular-nums ${
+              isFull ? 'text-rose-300' : isNearFull ? 'text-amber-300' : 'text-sky-300'
+            }`}
+          >
+            {filament}g / {maxFilament}g
+          </span>
         </div>
+
+        <button
+          type="button"
+          onClick={() => upgradeStorageRack()}
+          disabled={!canUpgradeRack}
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-md transition active:scale-95 ${
+            canUpgradeRack
+              ? 'bg-sky-500/90 hover:bg-sky-400 text-slate-950 border-sky-300/80'
+              : 'bg-slate-900/75 text-slate-500 border-slate-700/70 cursor-not-allowed'
+          }`}
+          title="Expand filament storage by 50g"
+        >
+          <span>Rack +50g</span>
+          <span className={canUpgradeRack ? 'text-sky-950/90' : 'text-rose-400'}>
+            ({rackCost}c)
+          </span>
+        </button>
       </div>
 
       {/* Quick Cash + Reset */}

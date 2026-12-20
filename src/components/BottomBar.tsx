@@ -49,7 +49,7 @@ export function BottomBar() {
                     ? 'text-emerald-950'
                     : canBuyRecycler
                       ? 'text-amber-300'
-                      : 'text-slate-500'
+                      : 'text-rose-400'
                 }`}
               >
                 {isPlacingRecycler ? (
@@ -90,7 +90,7 @@ export function BottomBar() {
                     ? 'text-emerald-950'
                     : canBuyPrinter
                       ? 'text-amber-300'
-                      : 'text-slate-500'
+                      : 'text-rose-400'
                 }`}
               >
                 {isPlacingPrinter ? (

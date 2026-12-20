@@ -1,23 +1,32 @@
 import { useEffect } from 'react';
-import { AUTO_SAVE_INTERVAL_MS } from './config/gameConfig';
+import { AUTO_HOPPER_TICK_MS, AUTO_SAVE_INTERVAL_MS } from './config/gameConfig';
 import { PhaserGame } from './game/PhaserGame';
 import { BottomBar } from './components/BottomBar';
-import { OrderModal } from './components/OrderModal';
+import { InspectorDrawer } from './components/InspectorDrawer';
 import { TopHud } from './components/TopHud';
 import { useGameStore } from './store/gameStore';
 
 export function App() {
   const saveGame = useGameStore((s) => s.saveGame);
+  const processAutoHoppers = useGameStore((s) => s.processAutoHoppers);
 
-  // Auto-save periodically & when hiding/closing tab
+  // Auto-save periodically, tick auto-hoppers, and flush on tab hide/close
   useEffect(() => {
-    const id = window.setInterval(() => {
+    processAutoHoppers();
+
+    const saveId = window.setInterval(() => {
       saveGame();
     }, AUTO_SAVE_INTERVAL_MS);
+
+    const hopperId = window.setInterval(() => {
+      processAutoHoppers();
+    }, AUTO_HOPPER_TICK_MS);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
         saveGame();
+      } else {
+        processAutoHoppers();
       }
     };
 
@@ -25,11 +34,12 @@ export function App() {
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
-      window.clearInterval(id);
+      window.clearInterval(saveId);
+      window.clearInterval(hopperId);
       window.removeEventListener('beforeunload', saveGame);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [saveGame]);
+  }, [saveGame, processAutoHoppers]);
 
   return (
     <main className="w-screen h-[100dvh] bg-slate-950 flex items-center justify-center overflow-hidden">
@@ -38,7 +48,7 @@ export function App() {
         <PhaserGame />
         <TopHud />
         <BottomBar />
-        <OrderModal />
+        <InspectorDrawer />
       </section>
     </main>
   );
