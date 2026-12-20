@@ -2,12 +2,12 @@ import { useEffect, useState, type PointerEvent as ReactPointerEvent } from 'rea
 import {
   MACHINES,
   MATERIAL_META,
-  RECYCLER_CYCLE_MS,
+  getRecyclerCycleMsForTech,
   getRecyclerYieldForTech,
   type FilamentMaterial,
 } from '../config/gameConfig';
 import { resolveClientToGrid } from '../game/gridBridge';
-import { useGameStore } from '../store/gameStore';
+import { formatDurationCompact, useGameStore } from '../store/gameStore';
 import { PetgBagIcon, PlaBagIcon } from './Icons';
 
 interface DragPos {
@@ -46,6 +46,8 @@ export function BottomBar() {
   const movingEntity = movingCoords ? grid[movingCoords.row]?.[movingCoords.col] : null;
   const plaYield = getRecyclerYieldForTech(recyclerTechLevel, 'pla');
   const petgYield = getRecyclerYieldForTech(recyclerTechLevel, 'petg');
+  const plaCycleMs = getRecyclerCycleMsForTech(recyclerTechLevel, 'pla');
+  const petgCycleMs = getRecyclerCycleMsForTech(recyclerTechLevel, 'petg');
   const canAffordPetg = coins >= MATERIAL_META.petg.rawCost;
 
   // Township-style drag-and-sweep global pointer tracking (with debounced cost warnings)
@@ -172,13 +174,13 @@ export function BottomBar() {
                     ? 'bg-cyan-500/30 border-cyan-300 ring-2 ring-cyan-400/50 scale-95'
                     : 'bg-slate-800/95 hover:bg-slate-700/90 border-cyan-500/45'
                 }`}
-                title={`Drag across idle Recyclers to load PLA (${RECYCLER_CYCLE_MS.pla / 1000}s · +${plaYield}g · Free)`}
+                title={`Drag across idle Recyclers to load PLA (${formatDurationCompact(plaCycleMs)} · +${plaYield} ${plaYield === 1 ? 'Spool' : 'Spools'} · Free)`}
               >
                 <PlaBagIcon className="w-7 h-7 shrink-0 pointer-events-none" />
                 <div className="leading-tight pointer-events-none whitespace-nowrap">
                   <div className="text-[11px] font-extrabold text-cyan-200">PLA Bag</div>
                   <div className="text-[10px] font-bold text-slate-400">
-                    {RECYCLER_CYCLE_MS.pla / 1000}s ·{' '}
+                    {formatDurationCompact(plaCycleMs)} · +{plaYield} ·{' '}
                     <span className="text-emerald-400">Free</span>
                   </div>
                 </div>
@@ -195,7 +197,7 @@ export function BottomBar() {
                         ? 'bg-slate-800/95 hover:bg-slate-700/90 border-purple-500/50'
                         : 'bg-slate-800/45 border-slate-700/60 opacity-65'
                   }`}
-                  title={`Drag across idle Recyclers to load PETG (${RECYCLER_CYCLE_MS.petg / 1000}s · +${petgYield}g · ${MATERIAL_META.petg.rawCost}c)`}
+                  title={`Drag across idle Recyclers to load PETG (${formatDurationCompact(petgCycleMs)} · +${petgYield} ${petgYield === 1 ? 'Spool' : 'Spools'} · ${MATERIAL_META.petg.rawCost}c)`}
                 >
                   <PetgBagIcon className="w-7 h-7 shrink-0 pointer-events-none" />
                   <div className="leading-tight pointer-events-none whitespace-nowrap">
@@ -207,7 +209,7 @@ export function BottomBar() {
                       PETG Bag
                     </div>
                     <div className="text-[10px] font-bold text-slate-400">
-                      {RECYCLER_CYCLE_MS.petg / 1000}s ·{' '}
+                      {formatDurationCompact(petgCycleMs)} · +{petgYield} ·{' '}
                       <span className={canAffordPetg ? 'text-amber-300' : 'text-rose-400'}>
                         {MATERIAL_META.petg.rawCost}c
                       </span>
