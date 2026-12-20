@@ -6,24 +6,30 @@ import {
   GRID_COLS,
   GRID_ROWS,
   MACHINES,
+  MATERIAL_META,
   MAX_MACHINE_LEVEL,
   MAX_RECYCLER_TECH_LEVEL,
   ORDER_IDS,
+  PETG_UNLOCK_COST_GEMS,
   PRINT_ORDER_MAP,
-  RECYCLER_PLA_CYCLE_MS,
-  SELL_FILAMENT_BUNDLE,
+  RECYCLER_CYCLE_MS,
   STARTING_STATE,
   STORAGE_KEY,
   clampMachineLevel,
   clampRecyclerTechLevel,
+  createEmptyFilament,
   createEmptyInventory,
+  getFilamentSellQuote,
   getMaxFilament,
   getNextPrinterUpgradeCost,
   getNextRecyclerTechCost,
   getOrderStatsForLevel,
   getRackUpgradeCost,
   getRecyclerYieldForTech,
+  getTotalFilament,
   type ContractRequirement,
+  type FilamentMaterial,
+  type FilamentStock,
   type FinishedInventory,
   type MachineType,
   type OrderId,
@@ -31,11 +37,11 @@ import {
 
 export interface ActiveJob {
   kind: 'recycle' | 'print';
+  material?: FilamentMaterial;
   orderId?: OrderId;
   startedAt: number;
   durationMs: number;
   rewardFilament?: number;
-  /** Instant Quality Tip Coins awarded when collecting a finished print from an upgraded printer */
   tipCoins?: number;
 }
 
@@ -82,10 +88,11 @@ export interface PersistedGameState {
   version: 1;
   coins: number;
   gems: number;
-  filament: number;
+  filament: FilamentStock;
   rackLevel: number;
   maxFilament: number;
   recyclerTechLevel: number;
+  petgUnlocked: boolean;
   finishedInventory: FinishedInventory;
   activeContracts: ContractSlot[];
   grid: GridCell[][];
@@ -93,45 +100,34 @@ export interface PersistedGameState {
   savedAt: number;
 }
 
+export interface CollectResult {
+  status: 'collected' | 'storage_full' | 'none';
+  text?: string;
+  color?: string;
+}
+
 export interface GameActions {
   setBuildMode: (mode: MachineType | null) => void;
+  setDraggingMaterial: (material: FilamentMaterial | null) => void;
   selectMachine: (row: number, col: number, tab?: InspectorTab) => void;
   setInspectorTab: (tab: InspectorTab) => void;
   closeInspector: () => void;
-  /** Enter Move Mode for relocating an existing machine to any empty tile */
   startMoveMode: (row: number, col: number) => void;
   cancelMoveMode: () => void;
   moveMachine: (toRow: number, toCol: number) => boolean;
-  /** Deliver a ready customer contract from finishedInventory */
   deliverContract: (slotIndex: number) => boolean;
-  /** Skip an unwanted contract and put that slot on a 15s cooldown */
   skipContract: (slotIndex: number) => boolean;
-  /** Spawn new contracts for any cooldown slots whose timer has elapsed */
   processContractCooldowns: (now?: number) => boolean;
-  /** Upgrade filament storage rack (+50g capacity) */
   upgradeStorageRack: () => boolean;
-  /** Upgrade global Extruder Tech level (1..5) affecting all Recyclers */
   upgradeRecyclerTech: () => boolean;
-  /** Upgrade a placed 3D Printer to the next level (1..5) */
+  unlockPetg: () => boolean;
   upgradeMachine: (row: number, col: number) => boolean;
-  /** Sell 20g filament for 15 coins */
-  sellFilament: () => boolean;
-  /** Place the currently selected build machine on an empty tile */
+  sellFilament: (material?: FilamentMaterial, amount?: number) => boolean;
   placeMachine: (row: number, col: number) => boolean;
-  /** Start recycling on an idle recycler */
-  startRecycler: (row: number, col: number, silent?: boolean) => boolean;
-  /** Start a print order on an idle printer */
+  startRecycler: (row: number, col: number, material?: FilamentMaterial, silent?: boolean) => boolean;
   startPrintOrder: (row: number, col: number, orderId: OrderId) => boolean;
-  /** Collect completed job reward from a ready machine */
-  collectMachine: (
-    row: number,
-    col: number,
-  ) => {
-    status: 'collected' | 'storage_full' | 'none';
-    text?: string;
-    color?: string;
-  };
-  /** Main tile tap handler used by the Phaser layer */
+  collectMachine: (row: number, col: number) => CollectResult;
+  collectMachineById: (machineId: string) => CollectResult;
   handleTileTap: (row: number, col: number) => {
     action:
       | 'none'
@@ -153,15 +149,17 @@ export interface GameActions {
 export interface GameState {
   coins: number;
   gems: number;
-  filament: number;
+  filament: FilamentStock;
   rackLevel: number;
   maxFilament: number;
   recyclerTechLevel: number;
+  petgUnlocked: boolean;
   finishedInventory: FinishedInventory;
   activeContracts: ContractSlot[];
   grid: GridCell[][];
   nextMachineNum: number;
   buildMode: MachineType | null;
+  draggingMaterial: FilamentMaterial | null;
   movingMachineCoords: { row: number; col: number } | null;
   selectedMachineCoords: { row: number; col: number } | null;
   inspectorTab: InspectorTab;
@@ -174,10 +172,21 @@ export type GameStore = GameState & GameActions;
 let feedbackSeq = 1;
 let contractSeq = 1;
 
-function pickContractTemplate(excludeIds: Set<string>): CustomerContract {
-  const pool = CONTRACT_TEMPLATES.filter((t) => !excludeIds.has(t.id));
-  const source = pool.length > 0 ? pool : CONTRACT_TEMPLATES;
-  const tpl = source[Math.floor(Math.random() * source.length)];
+function pickContractTemplate(excludeIds: Set<string>, petgUnlocked: boolean): CustomerContract {
+  const eligible = CONTRACT_TEMPLATES.filter((t) => petgUnlocked || !t.requiresPetg);
+  const nonDup = eligible.filter((t) => !excludeIds.has(t.id));
+  const pool = nonDup.length > 0 ? nonDup : eligible;
+
+  // Slightly favor PETG/mixed contracts once unlocked so the new tier shines
+  let weighted = pool;
+  if (petgUnlocked) {
+    const petgOnes = pool.filter((t) => t.requiresPetg);
+    if (petgOnes.length > 0) {
+      weighted = [...pool, ...petgOnes];
+    }
+  }
+
+  const tpl = weighted[Math.floor(Math.random() * weighted.length)];
   return {
     id: `c_${Date.now()}_${contractSeq++}`,
     templateId: tpl.id,
@@ -190,7 +199,6 @@ function pickContractTemplate(excludeIds: Set<string>): CustomerContract {
 }
 
 function createInitialContracts(): ContractSlot[] {
-  // Seed the board with 3 distinct starter-friendly customer contracts
   const starterIds = ['desk_setup', 'plant_mom', 'gadget_reviewer'];
   return starterIds.map((tplId) => {
     const tpl = CONTRACT_TEMPLATES.find((t) => t.id === tplId) ?? CONTRACT_TEMPLATES[0];
@@ -241,15 +249,17 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
   return {
     coins: STARTING_STATE.coins,
     gems: STARTING_STATE.gems,
-    filament: STARTING_STATE.filament,
+    filament: { ...STARTING_STATE.filament },
     rackLevel,
     maxFilament: getMaxFilament(rackLevel),
     recyclerTechLevel: STARTING_STATE.recyclerTechLevel,
+    petgUnlocked: STARTING_STATE.petgUnlocked,
     finishedInventory: createEmptyInventory(),
     activeContracts: createInitialContracts(),
     grid,
     nextMachineNum,
     buildMode: null,
+    draggingMaterial: null,
     movingMachineCoords: null,
     selectedMachineCoords: null,
     inspectorTab: 'orders',
@@ -265,6 +275,28 @@ function isOrderId(value: unknown): value is OrderId {
   return typeof value === 'string' && ORDER_IDS.includes(value as OrderId);
 }
 
+function isFilamentMaterial(value: unknown): value is FilamentMaterial {
+  return value === 'pla' || value === 'petg';
+}
+
+function migrateFilament(raw: unknown): FilamentStock {
+  // Legacy Sprint 1-3 saves stored filament as a single number -> move into filament.pla
+  if (typeof raw === 'number' && Number.isFinite(raw)) {
+    return { pla: Math.max(0, Math.floor(raw)), petg: 0 };
+  }
+  const stock = createEmptyFilament();
+  if (raw && typeof raw === 'object') {
+    const obj = raw as Record<string, unknown>;
+    if (typeof obj.pla === 'number' && Number.isFinite(obj.pla)) {
+      stock.pla = Math.max(0, Math.floor(obj.pla));
+    }
+    if (typeof obj.petg === 'number' && Number.isFinite(obj.petg)) {
+      stock.petg = Math.max(0, Math.floor(obj.petg));
+    }
+  }
+  return stock;
+}
+
 function migrateInventory(raw: unknown): FinishedInventory {
   const inv = createEmptyInventory();
   if (!raw || typeof raw !== 'object') return inv;
@@ -278,7 +310,7 @@ function migrateInventory(raw: unknown): FinishedInventory {
   return inv;
 }
 
-function migrateContracts(raw: unknown): ContractSlot[] {
+function migrateContracts(raw: unknown, petgUnlocked: boolean): ContractSlot[] {
   if (!Array.isArray(raw) || raw.length !== CONTRACT_SLOT_COUNT) {
     return createInitialContracts();
   }
@@ -287,7 +319,7 @@ function migrateContracts(raw: unknown): ContractSlot[] {
 
   for (const slot of raw) {
     if (!slot || typeof slot !== 'object') {
-      result.push({ kind: 'active', contract: pickContractTemplate(usedIds) });
+      result.push({ kind: 'active', contract: pickContractTemplate(usedIds, petgUnlocked) });
       continue;
     }
     const candidate = slot as Partial<ContractSlot> & {
@@ -347,7 +379,7 @@ function migrateContracts(raw: unknown): ContractSlot[] {
         continue;
       }
     }
-    const fresh = pickContractTemplate(usedIds);
+    const fresh = pickContractTemplate(usedIds, petgUnlocked);
     usedIds.add(fresh.templateId);
     result.push({ kind: 'active', contract: fresh });
   }
@@ -388,6 +420,7 @@ function migrateGrid(rawGrid: unknown): GridCell[][] | null {
         ) {
           safeJob = {
             kind: j.kind,
+            material: isFilamentMaterial(j.material) ? j.material : 'pla',
             orderId: isOrderId(j.orderId) ? j.orderId : j.kind === 'print' ? 'cable_clip' : undefined,
             startedAt: j.startedAt,
             durationMs: Math.max(500, j.durationMs),
@@ -397,7 +430,6 @@ function migrateGrid(rawGrid: unknown): GridCell[][] | null {
         }
       }
 
-      // Explicitly construct migrated entity (strips legacy autoHopper & recycler per-machine level)
       migrated[r][c] =
         candidate.type === 'printer'
           ? {
@@ -424,14 +456,13 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialState();
-    const parsed = JSON.parse(raw) as Partial<PersistedGameState> | null;
+    const parsed = JSON.parse(raw) as Partial<PersistedGameState> & { filament?: unknown } | null;
     if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) {
       return createInitialState();
     }
     if (
       typeof parsed.coins !== 'number' ||
       typeof parsed.gems !== 'number' ||
-      typeof parsed.filament !== 'number' ||
       typeof parsed.nextMachineNum !== 'number'
     ) {
       return createInitialState();
@@ -450,20 +481,22 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
         ? Math.max(computedMax, Math.floor(parsed.maxFilament))
         : computedMax;
 
-    const recyclerTechLevel = clampRecyclerTechLevel(parsed.recyclerTechLevel);
+    const petgUnlocked = Boolean(parsed.petgUnlocked);
 
     return {
       coins: Math.max(0, Math.floor(parsed.coins)),
       gems: Math.max(0, Math.floor(parsed.gems)),
-      filament: Math.max(0, Math.floor(parsed.filament)),
+      filament: migrateFilament(parsed.filament),
       rackLevel,
       maxFilament,
-      recyclerTechLevel,
+      recyclerTechLevel: clampRecyclerTechLevel(parsed.recyclerTechLevel),
+      petgUnlocked,
       finishedInventory: migrateInventory(parsed.finishedInventory),
-      activeContracts: migrateContracts(parsed.activeContracts),
+      activeContracts: migrateContracts(parsed.activeContracts, petgUnlocked),
       grid: migratedGrid,
       nextMachineNum: Math.max(1, Math.floor(parsed.nextMachineNum)),
       buildMode: null,
+      draggingMaterial: null,
       movingMachineCoords: null,
       selectedMachineCoords: null,
       inspectorTab: 'orders',
@@ -485,6 +518,7 @@ function writePersistedState(state: GameState): number {
       rackLevel: state.rackLevel,
       maxFilament: state.maxFilament,
       recyclerTechLevel: state.recyclerTechLevel,
+      petgUnlocked: state.petgUnlocked,
       finishedInventory: state.finishedInventory,
       activeContracts: state.activeContracts,
       grid: state.grid,
@@ -498,9 +532,15 @@ function writePersistedState(state: GameState): number {
   return savedAt;
 }
 
+/** Direct timestamp readiness check — never relies on a cached status flag */
+export function isJobComplete(job: ActiveJob | null, now = Date.now()): boolean {
+  if (!job) return false;
+  return now >= job.startedAt + job.durationMs;
+}
+
 export function getMachineStatus(machine: MachineEntity, now = Date.now()): MachineStatus {
   if (!machine.job) return 'idle';
-  return now >= machine.job.startedAt + machine.job.durationMs ? 'ready' : 'working';
+  return isJobComplete(machine.job, now) ? 'ready' : 'working';
 }
 
 export function getJobProgress(job: ActiveJob, now = Date.now()): number {
@@ -558,6 +598,16 @@ function getOtherActiveTemplateIds(contracts: ContractSlot[], excludeIndex: numb
   return ids;
 }
 
+function findMachineById(grid: GridCell[][], machineId: string): MachineEntity | null {
+  for (let r = 0; r < GRID_ROWS; r++) {
+    for (let c = 0; c < GRID_COLS; c++) {
+      const cell = grid[r][c];
+      if (cell && cell.id === machineId) return cell;
+    }
+  }
+  return null;
+}
+
 export const useGameStore = create<GameStore>((set, get) => {
   const initial = typeof window !== 'undefined' ? loadPersistedState() : createInitialState();
 
@@ -572,9 +622,18 @@ export const useGameStore = create<GameStore>((set, get) => {
         }
         return {
           buildMode: state.buildMode === mode ? null : mode,
+          draggingMaterial: null,
           movingMachineCoords: null,
           selectedMachineCoords: null,
         };
+      });
+    },
+
+    setDraggingMaterial: (material) => {
+      if (material === 'petg' && !get().petgUnlocked) return;
+      set({
+        draggingMaterial: material,
+        ...(material ? { buildMode: null, movingMachineCoords: null } : {}),
       });
     },
 
@@ -583,11 +642,12 @@ export const useGameStore = create<GameStore>((set, get) => {
       const cell = get().grid[row][col];
       if (!cell) return;
       const defaultTab: InspectorTab =
-        tab ?? (cell.type === 'printer' && getMachineStatus(cell) === 'idle' ? 'orders' : 'upgrade');
+        tab ?? (cell.type === 'printer' && !cell.job ? 'orders' : 'upgrade');
       set({
         selectedMachineCoords: { row, col },
         inspectorTab: cell.type === 'recycler' ? 'upgrade' : defaultTab,
         buildMode: null,
+        draggingMaterial: null,
         movingMachineCoords: null,
       });
     },
@@ -607,6 +667,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         movingMachineCoords: { row, col },
         selectedMachineCoords: null,
         buildMode: null,
+        draggingMaterial: null,
       });
     },
 
@@ -627,7 +688,6 @@ export const useGameStore = create<GameStore>((set, get) => {
 
       const nextGrid = cloneGrid(state.grid);
       nextGrid[from.row][from.col] = null;
-      // Preserve 100% of machine state (id, type, level, active/ready job)
       nextGrid[toRow][toCol] = {
         ...entity,
         row: toRow,
@@ -674,7 +734,10 @@ export const useGameStore = create<GameStore>((set, get) => {
       exclude.add(contract.templateId);
       const nextContracts = state.activeContracts.map((s, idx) =>
         idx === slotIndex
-          ? ({ kind: 'active', contract: pickContractTemplate(exclude) } as ContractSlot)
+          ? ({
+              kind: 'active',
+              contract: pickContractTemplate(exclude, state.petgUnlocked),
+            } as ContractSlot)
           : s,
       );
 
@@ -734,7 +797,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const nextContracts = state.activeContracts.map((slot) => {
         if (slot.kind === 'cooldown' && now >= slot.readyAt) {
           changed = true;
-          const fresh = pickContractTemplate(exclude);
+          const fresh = pickContractTemplate(exclude, state.petgUnlocked);
           exclude.add(fresh.templateId);
           return { kind: 'active', contract: fresh } as ContractSlot;
         }
@@ -801,11 +864,28 @@ export const useGameStore = create<GameStore>((set, get) => {
       return true;
     },
 
+    unlockPetg: () => {
+      const state = get();
+      if (state.petgUnlocked || state.gems < PETG_UNLOCK_COST_GEMS) return false;
+      const nextGems = state.gems - PETG_UNLOCK_COST_GEMS;
+      const updated: GameState = {
+        ...state,
+        gems: nextGems,
+        petgUnlocked: true,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        gems: nextGems,
+        petgUnlocked: true,
+        lastSavedAt: savedAt,
+      });
+      return true;
+    },
+
     upgradeMachine: (row, col) => {
       const state = get();
       if (!isValidCoord(row, col)) return false;
       const cell = state.grid[row][col];
-      // Only 3D Printers have per-machine upgrades; Recyclers use global recyclerTechLevel
       if (!cell || cell.type !== 'printer') return false;
       const curLevel = clampMachineLevel(cell.level);
       if (curLevel >= MAX_MACHINE_LEVEL) return false;
@@ -843,11 +923,16 @@ export const useGameStore = create<GameStore>((set, get) => {
       return true;
     },
 
-    sellFilament: () => {
+    sellFilament: (material = 'pla', amount) => {
       const state = get();
-      if (state.filament < SELL_FILAMENT_BUNDLE.grams) return false;
-      const nextCoins = state.coins + SELL_FILAMENT_BUNDLE.coins;
-      const nextFilament = state.filament - SELL_FILAMENT_BUNDLE.grams;
+      const stockAmt = state.filament[material] ?? 0;
+      const quote = getFilamentSellQuote(material, stockAmt, amount);
+      if (quote.grams <= 0) return false;
+      const nextCoins = state.coins + quote.coins;
+      const nextFilament: FilamentStock = {
+        ...state.filament,
+        [material]: stockAmt - quote.grams,
+      };
       const updated: GameState = {
         ...state,
         coins: nextCoins,
@@ -922,27 +1007,32 @@ export const useGameStore = create<GameStore>((set, get) => {
       return true;
     },
 
-    startRecycler: (row, col, silent = false) => {
+    startRecycler: (row, col, material = 'pla', silent = false) => {
       const state = get();
       if (!isValidCoord(row, col)) return false;
+      if (material === 'petg' && !state.petgUnlocked) return false;
       const cell = state.grid[row][col];
-      if (!cell || cell.type !== 'recycler' || getMachineStatus(cell) !== 'idle') {
+      if (!cell || cell.type !== 'recycler' || cell.job !== null) {
         return false;
       }
-      const yieldGrams = getRecyclerYieldForTech(state.recyclerTechLevel, 'pla');
+      const yieldGrams = getRecyclerYieldForTech(state.recyclerTechLevel, material);
+      const durationMs = RECYCLER_CYCLE_MS[material];
+      const meta = MATERIAL_META[material];
+
       const nextGrid = cloneGrid(state.grid);
       nextGrid[row][col] = {
         ...cell,
         job: {
           kind: 'recycle',
+          material,
           startedAt: Date.now(),
-          durationMs: RECYCLER_PLA_CYCLE_MS,
+          durationMs,
           rewardFilament: yieldGrams,
         },
       };
       const pendingFeedback = silent
         ? state.pendingFeedback
-        : queueFeedback(state.pendingFeedback, row, col, 'Recycling...', '#5eead4');
+        : queueFeedback(state.pendingFeedback, row, col, `Loading ${meta.label}`, meta.color);
       const updated: GameState = {
         ...state,
         grid: nextGrid,
@@ -961,31 +1051,40 @@ export const useGameStore = create<GameStore>((set, get) => {
       const state = get();
       if (!isValidCoord(row, col)) return false;
       const cell = state.grid[row][col];
-      if (!cell || cell.type !== 'printer' || getMachineStatus(cell) !== 'idle') {
+      if (!cell || cell.type !== 'printer' || cell.job !== null) {
         return false;
       }
       const order = PRINT_ORDER_MAP[orderId];
-      if (!order || state.filament < order.filamentCost) return false;
+      if (!order) return false;
+      if (order.material === 'petg' && !state.petgUnlocked) return false;
 
-      const scaled = getOrderStatsForLevel(order, clampMachineLevel(cell.level));
+      const printerLevel = clampMachineLevel(cell.level);
+      if (printerLevel < order.minPrinterLevel) return false;
+      if ((state.filament[order.material] ?? 0) < order.filamentCost) return false;
+
+      const scaled = getOrderStatsForLevel(order, printerLevel);
       const nextGrid = cloneGrid(state.grid);
       nextGrid[row][col] = {
         ...cell,
         job: {
           kind: 'print',
+          material: order.material,
           orderId: order.id,
           startedAt: Date.now(),
           durationMs: scaled.durationMs,
           tipCoins: scaled.tipCoins,
         },
       };
-      const nextFilament = state.filament - order.filamentCost;
+      const nextFilament: FilamentStock = {
+        ...state.filament,
+        [order.material]: state.filament[order.material] - order.filamentCost,
+      };
       const pendingFeedback = queueFeedback(
         state.pendingFeedback,
         row,
         col,
-        `-${order.filamentCost}g`,
-        '#38bdf8',
+        `-${order.filamentCost}g ${MATERIAL_META[order.material].label}`,
+        MATERIAL_META[order.material].color,
       );
       const updated: GameState = {
         ...state,
@@ -1009,7 +1108,11 @@ export const useGameStore = create<GameStore>((set, get) => {
       const state = get();
       if (!isValidCoord(row, col)) return { status: 'none' };
       const cell = state.grid[row][col];
-      if (!cell || !cell.job || getMachineStatus(cell) !== 'ready') {
+      if (!cell || !cell.job) return { status: 'none' };
+
+      // Bulletproof direct timestamp check (never relies on any ticked/cached status flag)
+      const now = Date.now();
+      if (now < cell.job.startedAt + cell.job.durationMs) {
         return { status: 'none' };
       }
 
@@ -1020,7 +1123,10 @@ export const useGameStore = create<GameStore>((set, get) => {
       let feedback: { text: string; color: string };
 
       if (job.kind === 'recycle') {
-        const spaceLeft = state.maxFilament - state.filament;
+        const material: FilamentMaterial = isFilamentMaterial(job.material) ? job.material : 'pla';
+        const meta = MATERIAL_META[material];
+        const totalNow = getTotalFilament(state.filament);
+        const spaceLeft = state.maxFilament - totalNow;
         if (spaceLeft <= 0) {
           const pendingFeedback = queueFeedback(
             state.pendingFeedback,
@@ -1032,15 +1138,21 @@ export const useGameStore = create<GameStore>((set, get) => {
           set({ pendingFeedback });
           return { status: 'storage_full', text: 'Storage Full!', color: '#f87171' };
         }
-        const rawGain = job.rewardFilament ?? getRecyclerYieldForTech(state.recyclerTechLevel, 'pla');
+        const rawGain =
+          job.rewardFilament ?? getRecyclerYieldForTech(state.recyclerTechLevel, material);
         const actualGain = Math.min(rawGain, spaceLeft);
-        nextFilament = state.filament + actualGain;
+        nextFilament = {
+          ...state.filament,
+          [material]: (state.filament[material] ?? 0) + actualGain,
+        };
         feedback = {
-          text: actualGain < rawGain ? `+${actualGain}g (Full)` : `+${actualGain}g`,
-          color: actualGain < rawGain ? '#fbbf24' : '#38bdf8',
+          text:
+            actualGain < rawGain
+              ? `+${actualGain}g ${meta.label} (Full)`
+              : `+${actualGain}g ${meta.label}`,
+          color: actualGain < rawGain ? '#fbbf24' : meta.color,
         };
       } else {
-        // Printer completes into Finished Goods Inventory (+ optional Quality Tip coins on Lv.2+)
         const orderId: OrderId = job.orderId && isOrderId(job.orderId) ? job.orderId : 'cable_clip';
         const orderCfg = PRINT_ORDER_MAP[orderId];
         nextInventory = {
@@ -1091,11 +1203,16 @@ export const useGameStore = create<GameStore>((set, get) => {
       return { status: 'collected', ...feedback };
     },
 
+    collectMachineById: (machineId) => {
+      const entity = findMachineById(get().grid, machineId);
+      if (!entity) return { status: 'none' };
+      return get().collectMachine(entity.row, entity.col);
+    },
+
     handleTileTap: (row, col) => {
       const state = get();
       if (!isValidCoord(row, col)) return { action: 'none' };
 
-      // Move Mode takes priority over normal interactions
       if (state.movingMachineCoords) {
         const from = state.movingMachineCoords;
         if (from.row === row && from.col === col) {
@@ -1125,9 +1242,8 @@ export const useGameStore = create<GameStore>((set, get) => {
         return { action: 'none' };
       }
 
-      const status = getMachineStatus(cell);
-
-      if (status === 'ready') {
+      // Direct timestamp check so finished machines collect even on the exact frame they finish
+      if (isJobComplete(cell.job)) {
         const res = get().collectMachine(row, col);
         if (res.status === 'storage_full') {
           get().selectMachine(row, col, 'upgrade');
@@ -1144,13 +1260,13 @@ export const useGameStore = create<GameStore>((set, get) => {
         }
       }
 
-      if (status === 'working') {
+      if (cell.job) {
         get().selectMachine(row, col, 'upgrade');
         return { action: 'busy' };
       }
 
       if (cell.type === 'recycler') {
-        const ok = get().startRecycler(row, col);
+        const ok = get().startRecycler(row, col, 'pla');
         get().selectMachine(row, col, 'upgrade');
         return ok ? { action: 'started_recycle' } : { action: 'selected_machine' };
       }

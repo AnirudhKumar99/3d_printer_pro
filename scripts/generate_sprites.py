@@ -397,6 +397,170 @@ def build_finished_print():
     return ("icon_finished_print", 64, 64, body)
 
 
+def build_spool_petg():
+    # Low-poly isometric amber/purple PETG filament spool (64x64)
+    body = [
+        poly([(32, 44), (54, 53), (32, 60), (10, 53)], "#0f172a", opacity=0.18),
+        # Bottom slate flange
+        poly([(10, 42), (21, 51), (43, 51), (54, 42), (54, 46), (43, 55), (21, 55), (10, 46)], "#1e293b"),
+        poly([(10, 42), (21, 33), (43, 33), (54, 42), (43, 51), (21, 51)], "#475569"),
+        # Wound amber/purple PETG filament drum
+        poly([(14, 24), (23, 31), (23, 45), (14, 38)], "#c084fc"),
+        poly([(23, 31), (41, 31), (41, 45), (23, 45)], "#9333ea"),
+        poly([(41, 31), (50, 24), (50, 38), (41, 45)], "#6b21a8"),
+        # Warm amber filament highlight bands for unmistakable contrast vs cyan PLA
+        line(15, 29, 23, 35, "#fde68a", 1.1, 0.85),
+        line(23, 35, 41, 35, "#fbbf24", 1.1, 0.85),
+        line(41, 35, 49, 29, "#d97706", 1.0, 0.8),
+        line(15, 34, 23, 40, "#e9d5ff", 1.0, 0.75),
+        line(23, 40, 41, 40, "#c084fc", 1.0, 0.75),
+        line(41, 40, 49, 34, "#a855f7", 1.0, 0.7),
+        # Top slate flange
+        poly([(10, 21), (21, 30), (43, 30), (54, 21), (54, 25), (43, 34), (21, 34), (10, 25)], "#334155"),
+        poly([(10, 21), (21, 12), (43, 12), (54, 21), (43, 30), (21, 30)], "#64748b"),
+        # Inner core hole
+        poly([(23, 21), (28, 17), (36, 17), (41, 21), (36, 25), (28, 25)], "#0f172a"),
+        poly([(26, 21), (29, 19), (35, 19), (38, 21), (35, 23), (29, 23)], "#f59e0b"),
+        # Top rim highlights
+        line(10, 21, 21, 12, "#f3e8ff", 1.1, 0.8),
+        line(21, 12, 43, 12, "#e9d5ff", 1.1, 0.8),
+    ]
+    return ("icon_spool_petg", 64, 64, body)
+
+
+def build_bag_pla():
+    # Low-poly faceted PLA raw pellet sack/pouch (64x64)
+    body = [
+        poly([(32, 48), (52, 55), (32, 60), (12, 55)], "#0f172a", opacity=0.22),
+        # Folded pouch top flare
+        poly([(20, 12), (32, 9), (44, 12), (40, 20), (24, 20)], "#e2e8f0"),
+        poly([(20, 12), (32, 9), (32, 20), (24, 20)], "#f8fafc"),
+        poly([(32, 9), (44, 12), (40, 20), (32, 20)], "#cbd5e1"),
+        # Cyan tie collar
+        poly([(22, 18), (42, 18), (40, 22), (24, 22)], "#0284c7"),
+        poly([(22, 18), (32, 18), (32, 22), (24, 22)], "#22d3ee"),
+        # Faceted sack body
+        poly([(24, 22), (40, 22), (49, 44), (44, 54), (20, 54), (15, 44)], "#f1f5f9"),
+        poly([(24, 22), (32, 22), (32, 54), (20, 54), (15, 44)], "#e2e8f0"),
+        poly([(32, 22), (40, 22), (49, 44), (44, 54), (32, 54)], "#cbd5e1"),
+        # Diagonal low-poly facet sheen
+        poly([(24, 22), (32, 34), (15, 44)], "#f8fafc"),
+        poly([(40, 22), (49, 44), (32, 34)], "#94a3b8", opacity=0.35),
+        # Cyan/blue accent band & badge
+        poly([(16.5, 36), (47.5, 36), (48.5, 46), (15.5, 46)], "#0284c7"),
+        poly([(16.5, 36), (32, 36), (32, 46), (15.5, 46)], "#06b6d4"),
+        poly([(22, 38), (42, 38), (42, 44), (22, 44)], "#0f172a"),
+        # Minimal geometric pellet diamonds inside badge
+        poly([(26, 41), (28, 39), (30, 41), (28, 43)], "#67e8f9"),
+        poly([(32, 41), (34, 39), (36, 41), (34, 43)], "#38bdf8"),
+        poly([(38, 41), (40, 39), (42, 41), (40, 43)], "#22d3ee"),
+        # Bottom seam highlight
+        line(20, 54, 44, 54, "#64748b", 1.5),
+        line(15, 44, 20, 54, "#94a3b8", 1.0),
+    ]
+    return ("bag_pla", 64, 64, body)
+
+
+def build_bag_petg():
+    # Low-poly faceted PETG raw pellet sack/pouch (64x64)
+    body = [
+        poly([(32, 48), (52, 55), (32, 60), (12, 55)], "#0f172a", opacity=0.22),
+        # Folded pouch top flare
+        poly([(20, 12), (32, 9), (44, 12), (40, 20), (24, 20)], "#334155"),
+        poly([(20, 12), (32, 9), (32, 20), (24, 20)], "#475569"),
+        poly([(32, 9), (44, 12), (40, 20), (32, 20)], "#1e293b"),
+        # Amber/purple tie collar
+        poly([(22, 18), (42, 18), (40, 22), (24, 22)], "#7e22ce"),
+        poly([(22, 18), (32, 18), (32, 22), (24, 22)], "#f59e0b"),
+        # Faceted dark-warm sack body
+        poly([(24, 22), (40, 22), (49, 44), (44, 54), (20, 54), (15, 44)], "#e2e8f0"),
+        poly([(24, 22), (32, 22), (32, 54), (20, 54), (15, 44)], "#f3e8ff"),
+        poly([(32, 22), (40, 22), (49, 44), (44, 54), (32, 54)], "#d8b4fe"),
+        # Diagonal low-poly facet sheen
+        poly([(24, 22), (32, 34), (15, 44)], "#faf5ff"),
+        poly([(40, 22), (49, 44), (32, 34)], "#9333ea", opacity=0.22),
+        # Purple + amber accent band & badge
+        poly([(16.5, 36), (47.5, 36), (48.5, 46), (15.5, 46)], "#7e22ce"),
+        poly([(16.5, 36), (32, 36), (32, 46), (15.5, 46)], "#a855f7"),
+        poly([(16, 44), (48, 44), (48.5, 46.5), (15.5, 46.5)], "#f59e0b"),
+        poly([(21, 38), (43, 38), (43, 43.5), (21, 43.5)], "#0f172a"),
+        # Minimal amber geometric pellet diamonds
+        poly([(25, 40.7), (27, 38.7), (29, 40.7), (27, 42.7)], "#fde047"),
+        poly([(31, 40.7), (33, 38.7), (35, 40.7), (33, 42.7)], "#fbbf24"),
+        poly([(37, 40.7), (39, 38.7), (41, 40.7), (39, 42.7)], "#f59e0b"),
+        # Bottom seam highlight
+        line(20, 54, 44, 54, "#6b21a8", 1.5),
+    ]
+    return ("bag_petg", 64, 64, body)
+
+
+def build_car_mount():
+    # Low-poly geometric Car Phone Mount (64x64)
+    body = [
+        poly([(32, 49), (50, 56), (32, 61), (14, 56)], "#0f172a", opacity=0.22),
+        # Suction cup / dash base
+        poly([(18, 48), (32, 42), (46, 48), (32, 54)], "#334155"),
+        poly([(18, 48), (32, 54), (32, 58), (18, 52)], "#1e293b"),
+        poly([(32, 54), (46, 48), (46, 52), (32, 58)], "#0f172a"),
+        # Articulated amber clamp arm
+        poly([(28, 32), (36, 30), (38, 46), (30, 48)], "#d97706"),
+        poly([(28, 32), (33, 31), (34, 47), (30, 48)], "#fbbf24"),
+        # Ball-joint knuckle
+        poly([(27, 29), (33, 25), (39, 29), (33, 34)], "#475569"),
+        poly([(27, 29), (33, 25), (33, 34)], "#64748b"),
+        # Tilted cradle backplate
+        poly([(19, 12), (45, 8), (49, 32), (23, 36)], "#1e293b"),
+        poly([(19, 12), (45, 8), (43, 12), (21, 16)], "#475569"),
+        # Amber side grip arms
+        poly([(16, 18), (22, 17), (24, 30), (18, 31)], "#f59e0b"),
+        poly([(16, 18), (20, 17.5), (22, 30.5), (18, 31)], "#fbbf24"),
+        poly([(43, 14), (49, 13), (51, 26), (45, 27)], "#ea580c"),
+        # Inner phone silhouette
+        poly([(24, 15), (42, 12), (45, 29), (27, 32)], "#0f172a"),
+        poly([(26, 17), (40, 14.5), (42, 27), (28, 29.5)], "#a855f7", opacity=0.85),
+        poly([(26, 17), (40, 14.5), (33, 23)], "#c084fc", opacity=0.85),
+        # Crisp edge sheen
+        line(24, 15, 42, 12, "#fde68a", 1.2, 0.8),
+        line(23, 36, 49, 32, "#64748b", 1.1),
+    ]
+    return ("icon_car_mount", 64, 64, body)
+
+
+def build_drone_frame():
+    # Low-poly isometric X-Quadcopter Drone Frame (64x64)
+    body = [
+        poly([(32, 46), (54, 54), (32, 60), (10, 54)], "#0f172a", opacity=0.2),
+        # Back-left arm
+        poly([(13, 22), (26, 28), (24, 32), (11, 26)], "#475569"),
+        # Back-right arm
+        poly([(51, 22), (38, 28), (40, 32), (53, 26)], "#334155"),
+        # Front-left arm
+        poly([(11, 40), (26, 33), (28, 37), (13, 44)], "#64748b"),
+        # Front-right arm
+        poly([(53, 40), (38, 33), (36, 37), (51, 44)], "#475569"),
+        # 4 low-poly motor guard rings (octagonal diamonds)
+        poly([(12, 18), (20, 22), (12, 26), (4, 22)], "#f59e0b", stroke="#78350f", stroke_width=0.9),
+        poly([(12, 20), (16, 22), (12, 24), (8, 22)], "#0f172a"),
+        poly([(52, 18), (60, 22), (52, 26), (44, 22)], "#d97706", stroke="#78350f", stroke_width=0.9),
+        poly([(52, 20), (56, 22), (52, 24), (48, 22)], "#0f172a"),
+        poly([(12, 36), (20, 40), (12, 44), (4, 40)], "#fbbf24", stroke="#78350f", stroke_width=0.9),
+        poly([(12, 38), (16, 40), (12, 42), (8, 40)], "#0f172a"),
+        poly([(52, 36), (60, 40), (52, 44), (44, 40)], "#f59e0b", stroke="#78350f", stroke_width=0.9),
+        poly([(52, 38), (56, 40), (52, 42), (48, 40)], "#0f172a"),
+        # Central carbon-slate flight controller body
+        poly([(21, 31), (32, 37), (32, 42), (21, 36)], "#1e293b"),
+        poly([(32, 37), (43, 31), (43, 36), (32, 42)], "#0f172a"),
+        poly([(32, 25), (43, 31), (32, 37), (21, 31)], "#7e22ce"),
+        # Bright purple/amber canopy crest
+        poly([(32, 22), (40, 30), (32, 33), (24, 30)], "#c084fc"),
+        poly([(32, 22), (40, 30), (32, 33)], "#9333ea"),
+        # Tiny amber camera eye on front nose
+        poly([(29, 34), (35, 34), (32, 38)], "#fbbf24"),
+        line(24, 30, 32, 22, "#f3e8ff", 1.1, 0.85),
+    ]
+    return ("icon_drone_frame", 64, 64, body)
+
+
 def hex_to_rgba(color, alpha=1.0):
     c = color.lstrip("#")
     r, g, b = int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
@@ -452,9 +616,14 @@ def main():
         build_recycler(),
         build_printer_clean(),
         build_spool(),
+        build_spool_petg(),
+        build_bag_pla(),
+        build_bag_petg(),
         build_coin(),
         build_gem(),
         build_finished_print(),
+        build_car_mount(),
+        build_drone_frame(),
     ]
 
     rendered = []

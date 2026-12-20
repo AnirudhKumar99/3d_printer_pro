@@ -60,6 +60,63 @@ export function SpoolIcon({ className = 'w-5 h-5' }: IconProps) {
   );
 }
 
+export function PetgSpoolIcon({ className = 'w-5 h-5' }: IconProps) {
+  return (
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <polygon points="10,42 21,51 43,51 54,42 54,46 43,55 21,55 10,46" fill="#1e293b" />
+      <polygon points="10,42 21,33 43,33 54,42 43,51 21,51" fill="#475569" />
+      <polygon points="14,24 23,31 23,45 14,38" fill="#c084fc" />
+      <polygon points="23,31 41,31 41,45 23,45" fill="#9333ea" />
+      <polygon points="41,31 50,24 50,38 41,45" fill="#6b21a8" />
+      <line x1="15" y1="29" x2="23" y2="35" stroke="#fde68a" strokeWidth="2.2" />
+      <line x1="23" y1="35" x2="41" y2="35" stroke="#fbbf24" strokeWidth="2.2" />
+      <polygon points="10,21 21,30 43,30 54,21 54,25 43,34 21,34 10,25" fill="#334155" />
+      <polygon points="10,21 21,12 43,12 54,21 43,30 21,30" fill="#64748b" />
+      <polygon points="23,21 28,17 36,17 41,21 36,25 28,25" fill="#0f172a" />
+      <polygon points="26,21 29,19 35,19 38,21 35,23 29,23" fill="#f59e0b" />
+    </svg>
+  );
+}
+
+export function PlaBagIcon({ className = 'w-7 h-7' }: IconProps) {
+  return (
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <polygon points="20,12 32,9 44,12 40,20 24,20" fill="#e2e8f0" />
+      <polygon points="20,12 32,9 32,20 24,20" fill="#f8fafc" />
+      <polygon points="22,18 42,18 40,22 24,22" fill="#0284c7" />
+      <polygon points="22,18 32,18 32,22 24,22" fill="#22d3ee" />
+      <polygon points="24,22 40,22 49,44 44,54 20,54 15,44" fill="#f1f5f9" />
+      <polygon points="32,22 40,22 49,44 44,54 32,54" fill="#cbd5e1" />
+      <polygon points="16.5,36 47.5,36 48.5,46 15.5,46" fill="#0284c7" />
+      <polygon points="16.5,36 32,36 32,46 15.5,46" fill="#06b6d4" />
+      <polygon points="22,38 42,38 42,44 22,44" fill="#0f172a" />
+      <polygon points="26,41 28,39 30,41 28,43" fill="#67e8f9" />
+      <polygon points="32,41 34,39 36,41 34,43" fill="#38bdf8" />
+      <polygon points="38,41 40,39 42,41 40,43" fill="#22d3ee" />
+    </svg>
+  );
+}
+
+export function PetgBagIcon({ className = 'w-7 h-7' }: IconProps) {
+  return (
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <polygon points="20,12 32,9 44,12 40,20 24,20" fill="#334155" />
+      <polygon points="20,12 32,9 32,20 24,20" fill="#475569" />
+      <polygon points="22,18 42,18 40,22 24,22" fill="#7e22ce" />
+      <polygon points="22,18 32,18 32,22 24,22" fill="#f59e0b" />
+      <polygon points="24,22 40,22 49,44 44,54 20,54 15,44" fill="#f3e8ff" />
+      <polygon points="32,22 40,22 49,44 44,54 32,54" fill="#d8b4fe" />
+      <polygon points="16.5,36 47.5,36 48.5,46 15.5,46" fill="#7e22ce" />
+      <polygon points="16.5,36 32,36 32,46 15.5,46" fill="#a855f7" />
+      <polygon points="16,44 48,44 48.5,46.5 15.5,46.5" fill="#f59e0b" />
+      <polygon points="21,38 43,38 43,43.5 21,43.5" fill="#0f172a" />
+      <polygon points="25,40.7 27,38.7 29,40.7 27,42.7" fill="#fde047" />
+      <polygon points="31,40.7 33,38.7 35,40.7 33,42.7" fill="#fbbf24" />
+      <polygon points="37,40.7 39,38.7 41,40.7 39,42.7" fill="#f59e0b" />
+    </svg>
+  );
+}
+
 export function RecyclerIcon({ className = 'w-7 h-7' }: IconProps) {
   return (
     <svg viewBox="0 0 128 112" className={className} aria-hidden="true">
@@ -107,6 +164,36 @@ export function TrophyCubeIcon({ className = 'w-6 h-6' }: IconProps) {
       <polygon points="15,18 32,27 32,44 15,35" fill="#0ea5e9" />
       <polygon points="32,27 49,18 49,35 32,44" fill="#0369a1" />
       <polygon points="32,13 38,18 32,23 26,18" fill="#fde047" />
+    </svg>
+  );
+}
+
+export function CarMountIcon({ className = 'w-5 h-5' }: IconProps) {
+  return (
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <polygon points="18,48 32,42 46,48 32,54" fill="#334155" />
+      <polygon points="28,32 36,30 38,46 30,48" fill="#fbbf24" />
+      <polygon points="19,12 45,8 49,32 23,36" fill="#1e293b" />
+      <polygon points="16,18 22,17 24,30 18,31" fill="#f59e0b" />
+      <polygon points="43,14 49,13 51,26 45,27" fill="#ea580c" />
+      <polygon points="26,17 40,14.5 42,27 28,29.5" fill="#a855f7" />
+    </svg>
+  );
+}
+
+export function DroneFrameIcon({ className = 'w-5 h-5' }: IconProps) {
+  return (
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <polygon points="13,22 26,28 24,32 11,26" fill="#475569" />
+      <polygon points="51,22 38,28 40,32 53,26" fill="#334155" />
+      <polygon points="11,40 26,33 28,37 13,44" fill="#64748b" />
+      <polygon points="53,40 38,33 36,37 51,44" fill="#475569" />
+      <polygon points="12,18 20,22 12,26 4,22" fill="#f59e0b" />
+      <polygon points="52,18 60,22 52,26 44,22" fill="#d97706" />
+      <polygon points="12,36 20,40 12,44 4,40" fill="#fbbf24" />
+      <polygon points="52,36 60,40 52,44 44,40" fill="#f59e0b" />
+      <polygon points="32,25 43,31 32,37 21,31" fill="#7e22ce" />
+      <polygon points="32,22 40,30 32,33 24,30" fill="#c084fc" />
     </svg>
   );
 }

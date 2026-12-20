@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
-import { PRINT_ORDER_MAP, PRINT_ORDERS } from '../config/gameConfig';
+import { PRINT_ORDER_MAP, PRINT_ORDERS, type OrderId } from '../config/gameConfig';
 import {
   canDeliverContract,
   formatDurationCompact,
   useGameStore,
 } from '../store/gameStore';
-import { CoinIcon, GemIcon, TrophyCubeIcon } from './Icons';
+import { CarMountIcon, CoinIcon, DroneFrameIcon, GemIcon, TrophyCubeIcon } from './Icons';
 
 function SkipIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
   return (
@@ -18,13 +18,25 @@ function SkipIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
   );
 }
 
+function ItemMiniIcon({ orderId }: { orderId: OrderId }) {
+  if (orderId === 'car_phone_mount') return <CarMountIcon className="w-3.5 h-3.5 shrink-0" />;
+  if (orderId === 'drone_frame') return <DroneFrameIcon className="w-3.5 h-3.5 shrink-0" />;
+  const color = PRINT_ORDER_MAP[orderId]?.accentColor ?? '#38bdf8';
+  return (
+    <span
+      className="w-2 h-2 rounded-full shrink-0"
+      style={{ backgroundColor: color }}
+    />
+  );
+}
+
 export function OrderBoard() {
   const finishedInventory = useGameStore((s) => s.finishedInventory);
   const activeContracts = useGameStore((s) => s.activeContracts);
+  const petgUnlocked = useGameStore((s) => s.petgUnlocked);
   const deliverContract = useGameStore((s) => s.deliverContract);
   const skipContract = useGameStore((s) => s.skipContract);
 
-  // Local clock solely for smooth cooldown progress & countdown rendering
   const [now, setNow] = useState(() => Date.now());
   const hasCooldown = activeContracts.some((s) => s.kind === 'cooldown');
   useEffect(() => {
@@ -32,6 +44,8 @@ export function OrderBoard() {
     const id = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(id);
   }, [hasCooldown]);
+
+  const visibleOrders = PRINT_ORDERS.filter((o) => petgUnlocked || o.material === 'pla');
 
   return (
     <aside
@@ -53,33 +67,32 @@ export function OrderBoard() {
 
       {/* Finished Goods Stock Strip */}
       <div className="px-2.5 py-2 border-b border-slate-800/80 bg-slate-950/40">
-        <div className="grid grid-cols-3 gap-1.5">
-          {PRINT_ORDERS.map((order) => {
+        <div className={`grid gap-1 ${petgUnlocked ? 'grid-cols-5' : 'grid-cols-3'}`}>
+          {visibleOrders.map((order) => {
             const count = finishedInventory[order.id] ?? 0;
             return (
               <div
                 key={order.id}
-                className={`flex flex-col items-center rounded-lg px-1.5 py-1 border text-center transition ${
+                className={`flex flex-col items-center rounded-lg px-1 py-1 border text-center transition ${
                   count > 0
-                    ? 'bg-slate-800/95 border-slate-600/80'
+                    ? order.material === 'petg'
+                      ? 'bg-purple-950/45 border-purple-500/50'
+                      : 'bg-slate-800/95 border-slate-600/80'
                     : 'bg-slate-900/60 border-slate-800/80 opacity-65'
                 }`}
-                title={`${order.name} in stock`}
+                title={`${order.name} (${order.material.toUpperCase()}) in stock`}
               >
-                <div className="flex items-center gap-1">
+                <div className="flex items-center gap-0.5">
+                  <ItemMiniIcon orderId={order.id} />
                   <span
-                    className="w-2 h-2 rounded-full shrink-0"
-                    style={{ backgroundColor: order.accentColor }}
-                  />
-                  <span
-                    className={`text-xs font-extrabold tabular-nums ${
+                    className={`text-[11px] font-extrabold tabular-nums ${
                       count > 0 ? 'text-slate-100' : 'text-slate-500'
                     }`}
                   >
                     {count}
                   </span>
                 </div>
-                <span className="text-[9px] font-bold text-slate-400 truncate max-w-full">
+                <span className="text-[8px] font-bold text-slate-400 truncate max-w-full">
                   {order.shortName}
                 </span>
               </div>
@@ -117,6 +130,9 @@ export function OrderBoard() {
 
           const contract = slot.contract;
           const deliverable = canDeliverContract(contract, finishedInventory);
+          const hasPetgItem = contract.items.some(
+            (req) => PRINT_ORDER_MAP[req.orderId]?.material === 'petg',
+          );
 
           return (
             <div
@@ -124,13 +140,22 @@ export function OrderBoard() {
               className={`rounded-xl border p-2.5 flex flex-col gap-2 transition ${
                 deliverable
                   ? 'bg-emerald-950/35 border-emerald-500/60 shadow-[0_0_16px_rgba(16,185,129,0.12)]'
-                  : 'bg-slate-800/85 border-slate-700/80'
+                  : hasPetgItem
+                    ? 'bg-purple-950/25 border-purple-500/45'
+                    : 'bg-slate-800/85 border-slate-700/80'
               }`}
             >
               {/* Customer & Reward */}
               <div className="flex items-start justify-between gap-2">
-                <div className="text-[11px] font-extrabold text-slate-100 leading-tight">
-                  {contract.customer}
+                <div className="min-w-0">
+                  <div className="text-[11px] font-extrabold text-slate-100 leading-tight">
+                    {contract.customer}
+                  </div>
+                  {hasPetgItem && (
+                    <span className="inline-block mt-0.5 text-[8px] font-extrabold uppercase tracking-wider px-1 py-0.2 rounded bg-purple-500/25 text-purple-300 border border-purple-500/40">
+                      PETG Order
+                    </span>
+                  )}
                 </div>
                 <div className="shrink-0 flex items-center gap-1.5 text-[10px] font-extrabold">
                   <span className="inline-flex items-center gap-0.5 text-amber-300">
@@ -154,10 +179,7 @@ export function OrderBoard() {
                       className="flex items-center justify-between text-[11px] bg-slate-900/65 rounded-lg px-2 py-1"
                     >
                       <span className="flex items-center gap-1.5 min-w-0">
-                        <span
-                          className="w-2 h-2 rounded-full shrink-0"
-                          style={{ backgroundColor: cfg.accentColor }}
-                        />
+                        <ItemMiniIcon orderId={req.orderId} />
                         <span className="text-slate-200 font-semibold truncate">
                           {cfg.name}
                         </span>

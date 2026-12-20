@@ -1,8 +1,17 @@
 export type MachineType = 'recycler' | 'printer';
 
-export type FilamentMaterial = 'pla' | 'petg' | 'abs';
+export type FilamentMaterial = 'pla' | 'petg';
 
-export type OrderId = 'cable_clip' | 'mini_planter' | 'phone_stand';
+export type FutureFilamentMaterial = FilamentMaterial | 'abs';
+
+export type FilamentStock = Record<FilamentMaterial, number>;
+
+export type OrderId =
+  | 'cable_clip'
+  | 'mini_planter'
+  | 'phone_stand'
+  | 'car_phone_mount'
+  | 'drone_frame';
 
 export type FinishedInventory = Record<OrderId, number>;
 
@@ -29,18 +38,18 @@ export interface MachineConfig {
   shortLabel: string;
   costCoins: number;
   accentColor: string;
-  cycleDurationMs?: number;
-  yieldFilament?: number;
 }
 
 export interface PrintOrderConfig {
   id: OrderId;
   name: string;
   shortName: string;
+  material: FilamentMaterial;
   filamentCost: number;
   durationMs: number;
+  minPrinterLevel: number;
+  /** Base value used to compute Quality Coin Tips on upgraded printers */
   rewardCoins: number;
-  rewardGems: number;
   accentColor: string;
   tagline: string;
 }
@@ -56,6 +65,8 @@ export interface ContractTemplate {
   items: ContractRequirement[];
   rewardCoins: number;
   rewardGems: number;
+  /** When true, only spawns once PETG is unlocked */
+  requiresPetg?: boolean;
 }
 
 export const GRID_ROWS = 5;
@@ -69,16 +80,50 @@ export const SIM_TICK_MS = 250;
 
 export const MAX_MACHINE_LEVEL = 5;
 export const MAX_RECYCLER_TECH_LEVEL = 5;
+export const PETG_UNLOCK_COST_GEMS = 15;
 
-/** Flat synchronized PLA cycle duration across all Recyclers and tech levels */
-export const RECYCLER_PLA_CYCLE_MS = 5000;
+export const ACTIVE_MATERIALS: FilamentMaterial[] = ['pla', 'petg'];
+
+/** Locked per-material cycle durations so same-material Recyclers stay perfectly synchronized */
+export const RECYCLER_CYCLE_MS: Record<FilamentMaterial, number> = {
+  pla: 5000,
+  petg: 20000,
+};
+
+/** Backwards-compatible alias for PLA 5s cycle */
+export const RECYCLER_PLA_CYCLE_MS = RECYCLER_CYCLE_MS.pla;
 
 /** Base per-cycle yield by material (scales automatically with recyclerTechLevel) */
-export const MATERIAL_BASE_RECYCLE_YIELD: Record<FilamentMaterial, number> = {
+export const MATERIAL_BASE_RECYCLE_YIELD: Record<FutureFilamentMaterial, number> = {
   pla: 20,
   petg: 16,
   abs: 14,
 };
+
+export const MATERIAL_META: Record<
+  FilamentMaterial,
+  { label: string; color: string; hex: number; sellGrams: number; sellCoins: number }
+> = {
+  pla: {
+    label: 'PLA',
+    color: '#38bdf8',
+    hex: 0x14b8a6,
+    sellGrams: 20,
+    sellCoins: 15,
+  },
+  petg: {
+    label: 'PETG',
+    color: '#c084fc',
+    hex: 0xa855f7,
+    sellGrams: 20,
+    sellCoins: 35,
+  },
+};
+
+export const SELL_FILAMENT_BUNDLE = {
+  grams: MATERIAL_META.pla.sellGrams,
+  coins: MATERIAL_META.pla.sellCoins,
+} as const;
 
 export const CONTRACT_SLOT_COUNT = 3;
 export const CONTRACT_SKIP_COOLDOWN_MS = 15_000;
@@ -90,17 +135,13 @@ export const STORAGE_RACK_CONFIG = {
   costGrowthFactor: 1.75,
 } as const;
 
-export const SELL_FILAMENT_BUNDLE = {
-  grams: 20,
-  coins: 15,
-} as const;
-
 export const STARTING_STATE = {
   coins: 100,
   gems: 0,
-  filament: 20,
+  filament: { pla: 20, petg: 0 } as FilamentStock,
   rackLevel: 0,
   recyclerTechLevel: 1,
+  petgUnlocked: false,
   placements: [
     { row: 1, col: 1, type: 'recycler' as MachineType },
     { row: 2, col: 2, type: 'printer' as MachineType },
@@ -109,7 +150,7 @@ export const STARTING_STATE = {
 
 /**
  * Global Extruder Tech upgrades (applies to ALL Recyclers simultaneously across
- * PLA now and future PETG / ABS tiers). Cycle duration remains locked at 5s.
+ * PLA, PETG, and future ABS tiers). Per-material cycle durations stay locked.
  */
 export const RECYCLER_TECH_LEVELS: RecyclerTechLevelConfig[] = [
   { level: 1, yieldMultiplier: 1.0, plaYieldGrams: 20, upgradeCostCoins: 0 },
@@ -134,8 +175,6 @@ export const MACHINES: Record<MachineType, MachineConfig> = {
     shortLabel: 'Recycler',
     costCoins: 50,
     accentColor: '#14b8a6',
-    cycleDurationMs: RECYCLER_PLA_CYCLE_MS,
-    yieldFilament: RECYCLER_TECH_LEVELS[0].plaYieldGrams,
   },
   printer: {
     type: 'printer',
@@ -151,10 +190,11 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     id: 'cable_clip',
     name: 'Cable Clip',
     shortName: 'Clips',
+    material: 'pla',
     filamentCost: 20,
     durationMs: 20_000,
+    minPrinterLevel: 1,
     rewardCoins: 35,
-    rewardGems: 1,
     accentColor: '#38bdf8',
     tagline: 'Quick desk staple',
   },
@@ -162,10 +202,11 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     id: 'mini_planter',
     name: 'Mini Planter',
     shortName: 'Planters',
+    material: 'pla',
     filamentCost: 40,
     durationMs: 45_000,
+    minPrinterLevel: 1,
     rewardCoins: 80,
-    rewardGems: 3,
     accentColor: '#34d399',
     tagline: 'Faceted succulent pot',
   },
@@ -173,12 +214,37 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     id: 'phone_stand',
     name: 'Phone Stand',
     shortName: 'Stands',
+    material: 'pla',
     filamentCost: 60,
     durationMs: 90_000,
+    minPrinterLevel: 1,
     rewardCoins: 175,
-    rewardGems: 6,
     accentColor: '#a78bfa',
     tagline: 'High-margin bestseller',
+  },
+  {
+    id: 'car_phone_mount',
+    name: 'Car Phone Mount',
+    shortName: 'Mounts',
+    material: 'petg',
+    filamentCost: 30,
+    durationMs: 45_000,
+    minPrinterLevel: 2,
+    rewardCoins: 115,
+    accentColor: '#fbbf24',
+    tagline: 'Heat-resistant PETG',
+  },
+  {
+    id: 'drone_frame',
+    name: 'Drone Frame',
+    shortName: 'Drones',
+    material: 'petg',
+    filamentCost: 50,
+    durationMs: 90_000,
+    minPrinterLevel: 2,
+    rewardCoins: 220,
+    accentColor: '#c084fc',
+    tagline: 'Tough FPV quad chassis',
   },
 ];
 
@@ -190,11 +256,20 @@ export const PRINT_ORDER_MAP: Record<OrderId, PrintOrderConfig> = PRINT_ORDERS.r
   {} as Record<OrderId, PrintOrderConfig>,
 );
 
+export const ORDER_IDS: OrderId[] = [
+  'cable_clip',
+  'mini_planter',
+  'phone_stand',
+  'car_phone_mount',
+  'drone_frame',
+];
+
 /**
- * Customer order contract templates. Rewards are tuned well above raw filament
- * sell value (0.75c/g) plus Gems to make fulfilling print contracts the core engine.
+ * Customer order contract templates. PETG/mixed contracts unlock automatically
+ * once PETG is researched, paying significantly higher Coins + Gems.
  */
 export const CONTRACT_TEMPLATES: ContractTemplate[] = [
+  // Starter PLA Contracts
   {
     id: 'desk_setup',
     customer: 'Desk Setup Enthusiast',
@@ -243,35 +318,97 @@ export const CONTRACT_TEMPLATES: ContractTemplate[] = [
     rewardCoins: 300,
     rewardGems: 9,
   },
+  // PETG & Mixed High-Value Contracts
   {
-    id: 'streamer_studio',
-    customer: 'Streamer Studio',
-    items: [
-      { orderId: 'cable_clip', qty: 2 },
-      { orderId: 'phone_stand', qty: 1 },
-    ],
-    rewardCoins: 290,
-    rewardGems: 8,
+    id: 'rideshare_driver',
+    customer: 'Rideshare Driver',
+    items: [{ orderId: 'car_phone_mount', qty: 2 }],
+    rewardCoins: 340,
+    rewardGems: 9,
+    requiresPetg: true,
   },
   {
-    id: 'gift_shop',
-    customer: 'Gift Shop Buyer',
+    id: 'fpv_pilot',
+    customer: 'FPV Drone Pilot',
+    items: [{ orderId: 'drone_frame', qty: 1 }],
+    rewardCoins: 310,
+    rewardGems: 10,
+    requiresPetg: true,
+  },
+  {
+    id: 'road_trip_kit',
+    customer: 'Road Tripper',
     items: [
-      { orderId: 'mini_planter', qty: 2 },
-      { orderId: 'cable_clip', qty: 1 },
+      { orderId: 'car_phone_mount', qty: 1 },
+      { orderId: 'cable_clip', qty: 2 },
     ],
-    rewardCoins: 255,
+    rewardCoins: 270,
     rewardGems: 7,
+    requiresPetg: true,
+  },
+  {
+    id: 'tech_youtuber',
+    customer: 'Tech YouTuber',
+    items: [
+      { orderId: 'drone_frame', qty: 1 },
+      { orderId: 'phone_stand', qty: 1 },
+    ],
+    rewardCoins: 495,
+    rewardGems: 15,
+    requiresPetg: true,
+  },
+  {
+    id: 'maker_faire',
+    customer: 'Maker Faire Booth',
+    items: [
+      { orderId: 'car_phone_mount', qty: 1 },
+      { orderId: 'drone_frame', qty: 1 },
+    ],
+    rewardCoins: 520,
+    rewardGems: 16,
+    requiresPetg: true,
   },
 ];
 
-export const ORDER_IDS: OrderId[] = ['cable_clip', 'mini_planter', 'phone_stand'];
+export function createEmptyFilament(): FilamentStock {
+  return { pla: 0, petg: 0 };
+}
+
+export function getTotalFilament(stock: FilamentStock): number {
+  return (stock.pla ?? 0) + (stock.petg ?? 0);
+}
+
+/**
+ * Computes a deadlock-proof sell quote for a material. When stock is below the
+ * default 20g bundle, sells the exact remaining grams for a proportional Coin payout.
+ */
+export function getFilamentSellQuote(
+  material: FilamentMaterial,
+  stockAmount: number,
+  requestedGrams?: number,
+): { grams: number; coins: number } {
+  const safeStock = Math.max(0, Math.floor(stockAmount));
+  if (safeStock <= 0) return { grams: 0, coins: 0 };
+  const meta = MATERIAL_META[material];
+  const target =
+    typeof requestedGrams === 'number' && Number.isFinite(requestedGrams)
+      ? Math.max(1, Math.floor(requestedGrams))
+      : meta.sellGrams;
+  const grams = Math.min(safeStock, target);
+  const coins =
+    grams === meta.sellGrams
+      ? meta.sellCoins
+      : Math.max(1, Math.round((grams / meta.sellGrams) * meta.sellCoins));
+  return { grams, coins };
+}
 
 export function createEmptyInventory(): FinishedInventory {
   return {
     cable_clip: 0,
     mini_planter: 0,
     phone_stand: 0,
+    car_phone_mount: 0,
+    drone_frame: 0,
   };
 }
 
@@ -292,7 +429,7 @@ export function getRecyclerTechConfig(techLevel: number): RecyclerTechLevelConfi
 
 export function getRecyclerYieldForTech(
   techLevel: number,
-  material: FilamentMaterial = 'pla',
+  material: FutureFilamentMaterial = 'pla',
 ): number {
   const cfg = getRecyclerTechConfig(techLevel);
   if (material === 'pla') {

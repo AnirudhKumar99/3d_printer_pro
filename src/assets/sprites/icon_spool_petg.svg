@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <polygon points="32.0,44.0 54.0,53.0 32.0,60.0 10.0,53.0" fill="#0f172a" fill-opacity="0.18" />
+  <polygon points="10.0,42.0 21.0,51.0 43.0,51.0 54.0,42.0 54.0,46.0 43.0,55.0 21.0,55.0 10.0,46.0" fill="#1e293b" />
+  <polygon points="10.0,42.0 21.0,33.0 43.0,33.0 54.0,42.0 43.0,51.0 21.0,51.0" fill="#475569" />
+  <polygon points="14.0,24.0 23.0,31.0 23.0,45.0 14.0,38.0" fill="#c084fc" />
+  <polygon points="23.0,31.0 41.0,31.0 41.0,45.0 23.0,45.0" fill="#9333ea" />
+  <polygon points="41.0,31.0 50.0,24.0 50.0,38.0 41.0,45.0" fill="#6b21a8" />
+  <line x1="15.0" y1="29.0" x2="23.0" y2="35.0" stroke="#fde68a" stroke-width="1.1" stroke-linecap="round" stroke-opacity="0.85" />
+  <line x1="23.0" y1="35.0" x2="41.0" y2="35.0" stroke="#fbbf24" stroke-width="1.1" stroke-linecap="round" stroke-opacity="0.85" />
+  <line x1="41.0" y1="35.0" x2="49.0" y2="29.0" stroke="#d97706" stroke-width="1.0" stroke-linecap="round" stroke-opacity="0.8" />
+  <line x1="15.0" y1="34.0" x2="23.0" y2="40.0" stroke="#e9d5ff" stroke-width="1.0" stroke-linecap="round" stroke-opacity="0.75" />
+  <line x1="23.0" y1="40.0" x2="41.0" y2="40.0" stroke="#c084fc" stroke-width="1.0" stroke-linecap="round" stroke-opacity="0.75" />
+  <line x1="41.0" y1="40.0" x2="49.0" y2="34.0" stroke="#a855f7" stroke-width="1.0" stroke-linecap="round" stroke-opacity="0.7" />
+  <polygon points="10.0,21.0 21.0,30.0 43.0,30.0 54.0,21.0 54.0,25.0 43.0,34.0 21.0,34.0 10.0,25.0" fill="#334155" />
+  <polygon points="10.0,21.0 21.0,12.0 43.0,12.0 54.0,21.0 43.0,30.0 21.0,30.0" fill="#64748b" />
+  <polygon points="23.0,21.0 28.0,17.0 36.0,17.0 41.0,21.0 36.0,25.0 28.0,25.0" fill="#0f172a" />
+  <polygon points="26.0,21.0 29.0,19.0 35.0,19.0 38.0,21.0 35.0,23.0 29.0,23.0" fill="#f59e0b" />
+  <line x1="10.0" y1="21.0" x2="21.0" y2="12.0" stroke="#f3e8ff" stroke-width="1.1" stroke-linecap="round" stroke-opacity="0.8" />
+  <line x1="21.0" y1="12.0" x2="43.0" y2="12.0" stroke="#e9d5ff" stroke-width="1.1" stroke-linecap="round" stroke-opacity="0.8" />
+</svg>

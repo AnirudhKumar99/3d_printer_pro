@@ -12,6 +12,7 @@ export function App() {
   const processContractCooldowns = useGameStore((s) => s.processContractCooldowns);
   const cancelMoveMode = useGameStore((s) => s.cancelMoveMode);
   const setBuildMode = useGameStore((s) => s.setBuildMode);
+  const setDraggingMaterial = useGameStore((s) => s.setDraggingMaterial);
 
   // Auto-save periodically, tick contract cooldowns, handle Escape
   useEffect(() => {
@@ -37,6 +38,7 @@ export function App() {
       if (e.key === 'Escape') {
         cancelMoveMode();
         setBuildMode(null);
+        setDraggingMaterial(null);
       }
     };
 
@@ -51,7 +53,7 @@ export function App() {
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [saveGame, processContractCooldowns, cancelMoveMode, setBuildMode]);
+  }, [saveGame, processContractCooldowns, cancelMoveMode, setBuildMode, setDraggingMaterial]);
 
   return (
     <main className="w-screen h-[100dvh] bg-slate-950 flex items-center justify-center overflow-hidden">
