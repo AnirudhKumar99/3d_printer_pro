@@ -7,7 +7,7 @@ import {
   TILE_H,
   TILE_W,
   getRecyclerYieldForTech,
-  getTotalFilament,
+  getUsedStorage,
   isTileUnlocked,
   type FilamentMaterial,
   type MachineType,
@@ -55,6 +55,9 @@ function getPickupTextureKey(entity: MachineEntity): string {
     return entity.job?.material === 'petg' ? TEXTURE_KEYS.spoolPetg : TEXTURE_KEYS.spool;
   }
   const orderId: OrderId | undefined = entity.job?.orderId;
+  if (orderId === 'cable_clip') return TEXTURE_KEYS.cableClip;
+  if (orderId === 'mini_planter') return TEXTURE_KEYS.miniPlanter;
+  if (orderId === 'phone_stand') return TEXTURE_KEYS.phoneStand;
   if (orderId === 'car_phone_mount') return TEXTURE_KEYS.carMount;
   if (orderId === 'drone_frame') return TEXTURE_KEYS.droneFrame;
   return TEXTURE_KEYS.finishedPrint;
@@ -591,7 +594,7 @@ export class PrintFarmScene extends Phaser.Scene {
   private trySweepCollectAt(worldX: number, worldY: number, now: number): void {
     const store = useGameStore.getState();
     if (store.buildMode || store.movingMachineCoords || store.draggingMaterial) return;
-    const totalNow = getTotalFilament(store.filament);
+    let usedNow = getUsedStorage(store.filament, store.finishedInventory);
     const pickupHitRadius = Math.max(24, 34 * this.gridScale);
 
     const candidateIds = new Set<string>();
@@ -619,23 +622,27 @@ export class PrintFarmScene extends Phaser.Scene {
       const cell = store.grid[visual.row]?.[visual.col];
       if (!cell || !cell.job || !isJobComplete(cell.job, now)) continue;
 
-      // Debounce "Rack Full! (Need Xg)" once per blocked recycler per sweep
-      if (cell.type === 'recycler') {
-        const mat: FilamentMaterial = cell.job.material === 'petg' ? 'petg' : 'pla';
-        const yieldAmt =
-          cell.job.rewardFilament ?? getRecyclerYieldForTech(store.recyclerTechLevel, mat);
-        if (totalNow + yieldAmt > store.maxFilament) {
-          if (this.sweepBlockedFullIds.has(id)) continue;
-          this.sweepBlockedFullIds.add(id);
-          this.popMachineBounce(id, 1.06);
-          store.collectMachineById(id);
-          this.sweepCollectedAny = true; // Suppress inspector drawer after sweep hits a machine
-          continue;
-        }
+      // Debounce "Storage Full! (X/Y)" once per blocked machine per sweep (Recyclers & Printers)
+      const yieldAmt =
+        cell.type === 'recycler'
+          ? cell.job.rewardSpools ??
+            getRecyclerYieldForTech(
+              store.recyclerTechLevel,
+              cell.job.material === 'petg' ? 'petg' : 'pla',
+            )
+          : 1;
+      if (usedNow + yieldAmt > store.maxStorage) {
+        if (this.sweepBlockedFullIds.has(id)) continue;
+        this.sweepBlockedFullIds.add(id);
+        this.popMachineBounce(id, 1.06);
+        store.collectMachineById(id);
+        this.sweepCollectedAny = true; // Suppress inspector drawer after sweep hits a machine
+        continue;
       }
 
       const res = store.collectMachineById(id);
       if (res.status === 'collected') {
+        usedNow += yieldAmt;
         this.sweepCollectedAny = true;
         const tint =
           visual.type === 'recycler'
@@ -775,7 +782,7 @@ export class PrintFarmScene extends Phaser.Scene {
 
     this.drawSelectionHighlight();
 
-    const storageFull = getTotalFilament(state.filament) >= state.maxFilament;
+    const storageFull = getUsedStorage(state.filament, state.finishedInventory) >= state.maxStorage;
     const activeIds = new Set<string>();
     const now = Date.now();
     for (let r = 0; r < GRID_ROWS; r++) {
@@ -1108,10 +1115,16 @@ export class PrintFarmScene extends Phaser.Scene {
           ? 0xc084fc
           : desiredTex === TEXTURE_KEYS.spool
             ? 0x22d3ee
-            : desiredTex === TEXTURE_KEYS.droneFrame
-              ? 0xa855f7
-              : 0xfbbf24;
-      v.pickupGlow.setFillStyle(glowHex, 0.28);
+            : desiredTex === TEXTURE_KEYS.cableClip
+              ? 0x38bdf8
+              : desiredTex === TEXTURE_KEYS.miniPlanter
+                ? 0x34d399
+                : desiredTex === TEXTURE_KEYS.phoneStand
+                  ? 0x818cf8
+                  : desiredTex === TEXTURE_KEYS.droneFrame
+                    ? 0xfb7185
+                    : 0xfbbf24;
+      v.pickupGlow.setFillStyle(glowHex, 0.34);
     }
 
     const status: MachineStatus = !entity.job
@@ -1193,20 +1206,21 @@ export class PrintFarmScene extends Phaser.Scene {
       }
     }
 
-    const recyclerState = useGameStore.getState();
-    const totalNow = getTotalFilament(recyclerState.filament);
+    const barnState = useGameStore.getState();
+    const usedNow = getUsedStorage(barnState.filament, barnState.finishedInventory);
     const pendingYield =
-      entity.type === 'recycler' && entity.job
-        ? entity.job.rewardFilament ??
-          getRecyclerYieldForTech(
-            recyclerState.recyclerTechLevel,
-            entity.job.material === 'petg' ? 'petg' : 'pla',
-          )
+      entity.job
+        ? entity.type === 'recycler'
+          ? entity.job.rewardSpools ??
+            getRecyclerYieldForTech(
+              barnState.recyclerTechLevel,
+              entity.job.material === 'petg' ? 'petg' : 'pla',
+            )
+          : 1
         : 0;
     const isBlockedFull =
       status === 'ready' &&
-      entity.type === 'recycler' &&
-      (storageFull || totalNow + pendingYield > recyclerState.maxFilament);
+      (storageFull || usedNow + pendingYield > barnState.maxStorage);
     v.fullTag.setVisible(isBlockedFull);
     if (isBlockedFull) {
       v.fullTag.setPosition(pos.x, v.pickup.y - 22 * this.gridScale);
@@ -1298,7 +1312,7 @@ export class PrintFarmScene extends Phaser.Scene {
     const now = Date.now();
     this.renderSweepTrail(now);
     const state = useGameStore.getState();
-    const storageFull = getTotalFilament(state.filament) >= state.maxFilament;
+    const storageFull = getUsedStorage(state.filament, state.finishedInventory) >= state.maxStorage;
     for (let r = 0; r < GRID_ROWS; r++) {
       for (let c = 0; c < GRID_COLS; c++) {
         const entity = state.grid[r][c];

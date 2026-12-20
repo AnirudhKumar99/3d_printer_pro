@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import { PRINT_ORDER_MAP, PRINT_ORDERS, type OrderId } from '../config/gameConfig';
+import { PRINT_ORDER_MAP, PRINT_ORDERS } from '../config/gameConfig';
+import { ItemIcon } from '../assets/itemIcons';
 import {
   canDeliverContract,
   formatDurationCompact,
   useGameStore,
 } from '../store/gameStore';
-import { CarMountIcon, CoinIcon, DroneFrameIcon, GemIcon, TrophyCubeIcon } from './Icons';
+import { CoinIcon, GemIcon, TrophyCubeIcon } from './Icons';
 
 function SkipIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
   return (
@@ -15,18 +16,6 @@ function SkipIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
       <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
       <path d="M3 21v-5h5" />
     </svg>
-  );
-}
-
-function ItemMiniIcon({ orderId }: { orderId: OrderId }) {
-  if (orderId === 'car_phone_mount') return <CarMountIcon className="w-3.5 h-3.5 shrink-0" />;
-  if (orderId === 'drone_frame') return <DroneFrameIcon className="w-3.5 h-3.5 shrink-0" />;
-  const color = PRINT_ORDER_MAP[orderId]?.accentColor ?? '#38bdf8';
-  return (
-    <span
-      className="w-2 h-2 rounded-full shrink-0"
-      style={{ backgroundColor: color }}
-    />
   );
 }
 
@@ -136,7 +125,7 @@ export function OrderBoard() {
                 Customer Orders
               </h2>
               <p className="text-[10px] text-slate-400 mt-0.5 truncate">
-                Deliver prints for Coins + Gems
+                Earn Coins + Gems
               </p>
             </div>
           </div>
@@ -161,7 +150,7 @@ export function OrderBoard() {
               return (
                 <div
                   key={order.id}
-                  className={`flex flex-col items-center rounded-lg px-1 py-1 border text-center transition ${
+                  className={`group relative flex flex-col items-center rounded-lg px-1 py-1 border text-center transition ${
                     count > 0
                       ? order.material === 'petg'
                         ? 'bg-purple-950/45 border-purple-500/50'
@@ -169,9 +158,12 @@ export function OrderBoard() {
                       : 'bg-slate-900/60 border-slate-800/80 opacity-65'
                   }`}
                   title={`${order.name} (${order.material.toUpperCase()}) in stock`}
+                  aria-label={`${order.name}: ${count} in stock`}
                 >
-                  <div className="flex items-center gap-0.5">
-                    <ItemMiniIcon orderId={order.id} />
+                  <div className="flex items-center justify-center gap-0.5 w-full">
+                    <span className="w-5 h-5 shrink-0 flex items-center justify-center">
+                      <ItemIcon itemId={order.id} />
+                    </span>
                     <span
                       className={`text-[11px] font-extrabold tabular-nums ${
                         count > 0 ? 'text-slate-100' : 'text-slate-500'
@@ -183,6 +175,11 @@ export function OrderBoard() {
                   <span className="text-[8px] font-bold text-slate-400 truncate max-w-full">
                     {order.shortName}
                   </span>
+                  <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute inset-0 rounded-lg bg-slate-950/92 backdrop-blur-[2px] flex items-center justify-center px-0.5 text-center z-10">
+                    <span className="text-[8px] font-extrabold leading-tight text-slate-100">
+                      {order.name}
+                    </span>
+                  </div>
                 </div>
               );
             })}
@@ -255,8 +252,8 @@ export function OrderBoard() {
                   </div>
                 </div>
 
-                {/* Required Items */}
-                <div className="flex flex-col gap-1">
+                {/* Required Items — Icon-First 3-Col Tile Grid */}
+                <div className="grid grid-cols-3 gap-1.5">
                   {contract.items.map((req) => {
                     const cfg = PRINT_ORDER_MAP[req.orderId];
                     const have = finishedInventory[req.orderId] ?? 0;
@@ -264,21 +261,30 @@ export function OrderBoard() {
                     return (
                       <div
                         key={req.orderId}
-                        className="flex items-center justify-between text-[11px] bg-slate-900/65 rounded-lg px-2 py-1"
+                        title={`${cfg.name} — ${have} / ${req.qty}`}
+                        aria-label={`${cfg.name}: ${have} of ${req.qty}`}
+                        className={`group relative aspect-square rounded-xl border flex items-center justify-center p-1 transition overflow-hidden ${
+                          met
+                            ? 'bg-emerald-950/55 border-emerald-500/75 shadow-[inset_0_0_12px_rgba(16,185,129,0.16)]'
+                            : 'bg-slate-900/80 border-slate-700/80 hover:border-slate-500/90'
+                        }`}
                       >
-                        <span className="flex items-center gap-1.5 min-w-0">
-                          <ItemMiniIcon orderId={req.orderId} />
-                          <span className="text-slate-200 font-semibold truncate">
-                            {cfg.name}
-                          </span>
-                        </span>
+                        <ItemIcon itemId={req.orderId} />
                         <span
-                          className={`font-extrabold tabular-nums shrink-0 ${
-                            met ? 'text-emerald-400' : 'text-slate-400'
+                          className={`absolute bottom-1 right-1 px-1 py-0.5 rounded-md text-[9px] leading-none font-extrabold tabular-nums border z-20 ${
+                            met
+                              ? 'bg-emerald-500/95 text-slate-950 border-emerald-300/80'
+                              : 'bg-slate-950/90 text-slate-200 border-slate-700/90'
                           }`}
                         >
-                          {Math.min(have, req.qty)} / {req.qty}
+                          {Math.min(have, req.qty)}/{req.qty}
                         </span>
+                        {/* Hover name popup directly on the card image */}
+                        <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute inset-0 rounded-[11px] bg-slate-950/88 backdrop-blur-[2px] flex items-center justify-center p-1 pb-4 text-center z-10">
+                          <span className="text-[9px] font-extrabold leading-tight text-white">
+                            {cfg.name}
+                          </span>
+                        </div>
                       </div>
                     );
                   })}

@@ -13,24 +13,26 @@ import {
   ORDER_IDS,
   PETG_UNLOCK_COST_GEMS,
   PRINT_ORDER_MAP,
-  RECYCLER_CYCLE_MS,
   SAVE_VERSION,
   STARTING_STATE,
   STORAGE_KEY,
+  STORAGE_TIERS,
   clampMachineLevel,
   clampRecyclerTechLevel,
+  clampStorageTier,
   clampUnlockedGridSize,
   createEmptyFilament,
   createEmptyInventory,
   getFilamentSellQuote,
-  getMaxFilament,
+  getMaxStorageForTier,
   getNextGarageExpansion,
   getNextPrinterUpgradeCost,
   getNextRecyclerTechCost,
+  getNextStorageTier,
   getOrderStatsForLevel,
-  getRackUpgradeCost,
+  getRecyclerCycleMsForTech,
   getRecyclerYieldForTech,
-  getTotalFilament,
+  getUsedStorage,
   isTileUnlocked,
   type ContractRequirement,
   type FilamentMaterial,
@@ -47,7 +49,7 @@ export interface ActiveJob {
   orderId?: OrderId;
   startedAt: number;
   durationMs: number;
-  rewardFilament?: number;
+  rewardSpools?: number;
   tipCoins?: number;
 }
 
@@ -100,8 +102,8 @@ export interface PersistedGameState {
   coins: number;
   gems: number;
   filament: FilamentStock;
-  rackLevel: number;
-  maxFilament: number;
+  storageTier: number;
+  maxStorage: number;
   recyclerTechLevel: number;
   petgUnlocked: boolean;
   finishedInventory: FinishedInventory;
@@ -137,7 +139,7 @@ export interface GameActions {
   deliverContract: (slotIndex: number) => boolean;
   skipContract: (slotIndex: number) => boolean;
   processContractCooldowns: (now?: number) => boolean;
-  upgradeStorageRack: () => boolean;
+  upgradeStorage: () => boolean;
   upgradeRecyclerTech: () => boolean;
   unlockPetg: () => boolean;
   /** Expand the current facility's unlocked grid (5x5 -> 7x7 -> 9x9) */
@@ -176,8 +178,8 @@ export interface GameState {
   coins: number;
   gems: number;
   filament: FilamentStock;
-  rackLevel: number;
-  maxFilament: number;
+  storageTier: number;
+  maxStorage: number;
   recyclerTechLevel: number;
   petgUnlocked: boolean;
   finishedInventory: FinishedInventory;
@@ -275,7 +277,7 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
             job: null,
           };
   }
-  const rackLevel = STARTING_STATE.rackLevel;
+  const storageTier = STARTING_STATE.storageTier;
   return {
     saveVersion: SAVE_VERSION,
     facilityTier: STARTING_STATE.facilityTier,
@@ -283,8 +285,8 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
     coins: STARTING_STATE.coins,
     gems: STARTING_STATE.gems,
     filament: { ...STARTING_STATE.filament },
-    rackLevel,
-    maxFilament: getMaxFilament(rackLevel),
+    storageTier,
+    maxStorage: getMaxStorageForTier(storageTier),
     recyclerTechLevel: STARTING_STATE.recyclerTechLevel,
     petgUnlocked: STARTING_STATE.petgUnlocked,
     finishedInventory: createEmptyInventory(),
@@ -316,19 +318,25 @@ function isFilamentMaterial(value: unknown): value is FilamentMaterial {
   return value === 'pla' || value === 'petg';
 }
 
-function migrateFilament(raw: unknown): FilamentStock {
+function migrateFilament(raw: unknown, saveVersion: number): FilamentStock {
+  // v1-v2 saves stored filament in grams; convert to discrete spools via Math.ceil(grams / 20)
+  const convert = (val: number): number => {
+    const safe = Math.max(0, Math.floor(val));
+    if (safe <= 0) return 0;
+    return saveVersion < 3 ? Math.ceil(safe / 20) : safe;
+  };
   // Legacy Sprint 1-3 saves stored filament as a single number -> move into filament.pla
   if (typeof raw === 'number' && Number.isFinite(raw)) {
-    return { pla: Math.max(0, Math.floor(raw)), petg: 0 };
+    return { pla: convert(raw), petg: 0 };
   }
   const stock = createEmptyFilament();
   if (raw && typeof raw === 'object') {
     const obj = raw as Record<string, unknown>;
     if (typeof obj.pla === 'number' && Number.isFinite(obj.pla)) {
-      stock.pla = Math.max(0, Math.floor(obj.pla));
+      stock.pla = convert(obj.pla);
     }
     if (typeof obj.petg === 'number' && Number.isFinite(obj.petg)) {
-      stock.petg = Math.max(0, Math.floor(obj.petg));
+      stock.petg = convert(obj.petg);
     }
   }
   return stock;
@@ -464,13 +472,23 @@ function migrateGrid(rawGrid: unknown, saveVersion: number): GridCell[][] | null
           typeof j.durationMs === 'number' &&
           Number.isFinite(j.durationMs)
         ) {
+          const legacyJob = j as Partial<ActiveJob> & { rewardFilament?: number };
+          let migratedSpools: number | undefined;
+          if (typeof legacyJob.rewardSpools === 'number' && Number.isFinite(legacyJob.rewardSpools)) {
+            migratedSpools = Math.max(1, Math.floor(legacyJob.rewardSpools));
+          } else if (
+            typeof legacyJob.rewardFilament === 'number' &&
+            Number.isFinite(legacyJob.rewardFilament)
+          ) {
+            migratedSpools = Math.max(1, Math.ceil(legacyJob.rewardFilament / 20));
+          }
           safeJob = {
             kind: j.kind,
             material: isFilamentMaterial(j.material) ? j.material : 'pla',
             orderId: isOrderId(j.orderId) ? j.orderId : j.kind === 'print' ? 'cable_clip' : undefined,
             startedAt: j.startedAt,
             durationMs: Math.max(500, j.durationMs),
-            rewardFilament: typeof j.rewardFilament === 'number' ? j.rewardFilament : undefined,
+            rewardSpools: migratedSpools,
             tipCoins: typeof j.tipCoins === 'number' ? j.tipCoins : undefined,
           };
         }
@@ -528,15 +546,30 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
     const migratedGrid = migrateGrid(parsed.grid, detectedSaveVersion);
     if (!migratedGrid) return createInitialState();
 
-    const rackLevel =
-      typeof parsed.rackLevel === 'number' && Number.isFinite(parsed.rackLevel)
-        ? Math.max(0, Math.floor(parsed.rackLevel))
-        : 0;
-    const computedMax = getMaxFilament(rackLevel);
-    const maxFilament =
-      typeof parsed.maxFilament === 'number' && Number.isFinite(parsed.maxFilament)
-        ? Math.max(computedMax, Math.floor(parsed.maxFilament))
-        : computedMax;
+    const migratedFilament = migrateFilament(parsed.filament, detectedSaveVersion);
+    const migratedInventory = migrateInventory(parsed.finishedInventory);
+    const currentTotalItems = getUsedStorage(migratedFilament, migratedInventory);
+
+    let storageTier: number;
+    let maxStorage: number;
+    if (detectedSaveVersion < 3) {
+      // Safe v3 migration: grant enough headroom so existing items always fit comfortably
+      maxStorage = Math.max(15, currentTotalItems + 5);
+      // Match the highest tier <= maxStorage (or 0 if below next upgrade) so upgrades only expand
+      storageTier = 0;
+      for (const tierCfg of STORAGE_TIERS) {
+        if (tierCfg.slots <= maxStorage) {
+          storageTier = tierCfg.tier;
+        }
+      }
+    } else {
+      storageTier = clampStorageTier(parsed.storageTier);
+      const tierSlots = getMaxStorageForTier(storageTier);
+      maxStorage =
+        typeof parsed.maxStorage === 'number' && Number.isFinite(parsed.maxStorage)
+          ? Math.max(tierSlots, Math.floor(parsed.maxStorage))
+          : tierSlots;
+    }
 
     const petgUnlocked = Boolean(parsed.petgUnlocked);
     const facilityTier =
@@ -552,12 +585,12 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       unlockedGridSize,
       coins: Math.max(0, Math.floor(parsed.coins)),
       gems: Math.max(0, Math.floor(parsed.gems)),
-      filament: migrateFilament(parsed.filament),
-      rackLevel,
-      maxFilament,
+      filament: migratedFilament,
+      storageTier,
+      maxStorage,
       recyclerTechLevel: clampRecyclerTechLevel(parsed.recyclerTechLevel),
       petgUnlocked,
-      finishedInventory: migrateInventory(parsed.finishedInventory),
+      finishedInventory: migratedInventory,
       activeContracts: migrateContracts(parsed.activeContracts, petgUnlocked),
       grid: migratedGrid,
       nextMachineNum: Math.max(1, Math.floor(parsed.nextMachineNum)),
@@ -588,8 +621,8 @@ function writePersistedState(state: GameState): number {
       coins: state.coins,
       gems: state.gems,
       filament: state.filament,
-      rackLevel: state.rackLevel,
-      maxFilament: state.maxFilament,
+      storageTier: state.storageTier,
+      maxStorage: state.maxStorage,
       recyclerTechLevel: state.recyclerTechLevel,
       petgUnlocked: state.petgUnlocked,
       finishedInventory: state.finishedInventory,
@@ -931,26 +964,30 @@ export const useGameStore = create<GameStore>((set, get) => {
       return true;
     },
 
-    upgradeStorageRack: () => {
+    upgradeStorage: () => {
       const state = get();
-      const cost = getRackUpgradeCost(state.rackLevel);
-      if (state.coins < cost) return false;
+      const next = getNextStorageTier(state.storageTier);
+      if (!next) return false;
+      if (state.coins < next.costCoins || state.gems < next.costGems) return false;
 
-      const nextRackLevel = state.rackLevel + 1;
-      const nextMaxFilament = getMaxFilament(nextRackLevel);
-      const nextCoins = state.coins - cost;
+      const nextTier = state.storageTier + 1;
+      const nextMaxStorage = Math.max(next.toSlots, state.maxStorage + next.addedSlots);
+      const nextCoins = state.coins - next.costCoins;
+      const nextGems = state.gems - next.costGems;
 
       const updated: GameState = {
         ...state,
         coins: nextCoins,
-        rackLevel: nextRackLevel,
-        maxFilament: nextMaxFilament,
+        gems: nextGems,
+        storageTier: nextTier,
+        maxStorage: nextMaxStorage,
       };
       const savedAt = writePersistedState(updated);
       set({
         coins: nextCoins,
-        rackLevel: nextRackLevel,
-        maxFilament: nextMaxFilament,
+        gems: nextGems,
+        storageTier: nextTier,
+        maxStorage: nextMaxStorage,
         lastSavedAt: savedAt,
       });
       return true;
@@ -1072,15 +1109,15 @@ export const useGameStore = create<GameStore>((set, get) => {
       return true;
     },
 
-    sellFilament: (material = 'pla', amount) => {
+    sellFilament: (material = 'pla', amount = 1) => {
       const state = get();
       const stockAmt = state.filament[material] ?? 0;
       const quote = getFilamentSellQuote(material, stockAmt, amount);
-      if (quote.grams <= 0) return false;
+      if (quote.spools <= 0) return false;
       const nextCoins = state.coins + quote.coins;
       const nextFilament: FilamentStock = {
         ...state.filament,
-        [material]: stockAmt - quote.grams,
+        [material]: stockAmt - quote.spools,
       };
       const updated: GameState = {
         ...state,
@@ -1206,8 +1243,8 @@ export const useGameStore = create<GameStore>((set, get) => {
         return false;
       }
 
-      const yieldGrams = getRecyclerYieldForTech(state.recyclerTechLevel, material);
-      const durationMs = RECYCLER_CYCLE_MS[material];
+      const yieldSpools = getRecyclerYieldForTech(state.recyclerTechLevel, material);
+      const durationMs = getRecyclerCycleMsForTech(state.recyclerTechLevel, material);
       const nextCoins = state.coins - meta.rawCost;
 
       const nextGrid = cloneGrid(state.grid);
@@ -1218,7 +1255,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           material,
           startedAt: Date.now(),
           durationMs,
-          rewardFilament: yieldGrams,
+          rewardSpools: yieldSpools,
         },
       };
       const label =
@@ -1280,7 +1317,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         state.pendingFeedback,
         row,
         col,
-        `-${order.filamentCost}g ${MATERIAL_META[order.material].label}`,
+        `-${order.filamentCost} ${MATERIAL_META[order.material].label}`,
         MATERIAL_META[order.material].color,
       );
       const updated: GameState = {
@@ -1314,6 +1351,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
 
       const job = cell.job;
+      const usedNow = getUsedStorage(state.filament, state.finishedInventory);
       let nextCoins = state.coins;
       let nextFilament = state.filament;
       let nextInventory = state.finishedInventory;
@@ -1322,20 +1360,19 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (job.kind === 'recycle') {
         const material: FilamentMaterial = isFilamentMaterial(job.material) ? job.material : 'pla';
         const meta = MATERIAL_META[material];
-        const totalNow = getTotalFilament(state.filament);
-        const rawGain =
-          job.rewardFilament ?? getRecyclerYieldForTech(state.recyclerTechLevel, material);
+        const spoolGain =
+          job.rewardSpools ?? getRecyclerYieldForTech(state.recyclerTechLevel, material);
 
-        // Strictly prevent silent filament loss: block collection unless the FULL yield fits
-        if (totalNow + rawGain > state.maxFilament) {
-          const msg = `Rack Full! (Need ${rawGain}g)`;
+        // Strict-fit Barn capacity check: block collection unless the FULL spool yield fits
+        if (usedNow + spoolGain > state.maxStorage) {
+          const msg = `Storage Full! (${usedNow}/${state.maxStorage})`;
           const pendingFeedback = queueFeedback(state.pendingFeedback, row, col, msg, '#f87171');
           set({ pendingFeedback, storagePulseAt: Date.now() });
           return {
             status: 'storage_full',
             collected: false,
             reason: 'storage_full',
-            needed: rawGain,
+            needed: spoolGain,
             text: msg,
             color: '#f87171',
           };
@@ -1343,13 +1380,28 @@ export const useGameStore = create<GameStore>((set, get) => {
 
         nextFilament = {
           ...state.filament,
-          [material]: (state.filament[material] ?? 0) + rawGain,
+          [material]: (state.filament[material] ?? 0) + spoolGain,
         };
         feedback = {
-          text: `+${rawGain}g ${meta.label}`,
+          text: `+${spoolGain} ${meta.label} ${spoolGain === 1 ? 'Spool' : 'Spools'}`,
           color: meta.color,
         };
       } else {
+        // Strict-fit Barn capacity check for Finished Prints (1 Print = 1 Slot)
+        if (usedNow + 1 > state.maxStorage) {
+          const msg = `Storage Full! (${usedNow}/${state.maxStorage})`;
+          const pendingFeedback = queueFeedback(state.pendingFeedback, row, col, msg, '#f87171');
+          set({ pendingFeedback, storagePulseAt: Date.now() });
+          return {
+            status: 'storage_full',
+            collected: false,
+            reason: 'storage_full',
+            needed: 1,
+            text: msg,
+            color: '#f87171',
+          };
+        }
+
         const orderId: OrderId = job.orderId && isOrderId(job.orderId) ? job.orderId : 'cable_clip';
         const orderCfg = PRINT_ORDER_MAP[orderId];
         nextInventory = {

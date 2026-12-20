@@ -17,10 +17,10 @@ export type FinishedInventory = Record<OrderId, number>;
 
 export interface RecyclerTechLevelConfig {
   level: number;
-  /** Output multiplier applied to any material's base recycler yield */
-  yieldMultiplier: number;
-  /** Pre-tuned PLA yield in grams for clarity */
-  plaYieldGrams: number;
+  /** Cycle duration multiplier applied across all materials (e.g., 0.8 => 20% faster) */
+  cycleSpeedMultiplier: number;
+  /** Discrete spools produced per cycle across all materials */
+  spoolYield: number;
   upgradeCostCoins: number;
 }
 
@@ -53,6 +53,8 @@ export interface PrintOrderConfig {
   rewardCoins: number;
   /** Lower-value quick-sell price for clearing excess stock (contracts pay much more) */
   quickSellCoins: number;
+  /** Optional custom PNG override path (e.g., '/icons/cable_clip.png') */
+  iconUrl?: string;
   accentColor: string;
   tagline: string;
 }
@@ -90,7 +92,22 @@ export interface FacilityConfig {
   expansions: GridExpansionTier[];
 }
 
-export const SAVE_VERSION = 2;
+export interface StorageTierConfig {
+  tier: number;
+  slots: number;
+  costCoins: number;
+  costGems: number;
+}
+
+export interface StorageUpgradeInfo {
+  fromSlots: number;
+  toSlots: number;
+  addedSlots: number;
+  costCoins: number;
+  costGems: number;
+}
+
+export const SAVE_VERSION = 3;
 
 export const FACILITIES: FacilityConfig[] = [
   {
@@ -121,24 +138,15 @@ export const PETG_UNLOCK_COST_GEMS = 15;
 
 export const ACTIVE_MATERIALS: FilamentMaterial[] = ['pla', 'petg'];
 
-/** Locked per-material cycle durations so same-material Recyclers stay perfectly synchronized */
+/** Base per-material cycle durations (scaled globally by recyclerTechLevel speed multiplier) */
 export const RECYCLER_CYCLE_MS: Record<FilamentMaterial, number> = {
   pla: 5000,
   petg: 20000,
 };
 
-/** Backwards-compatible alias for PLA 5s cycle */
-export const RECYCLER_PLA_CYCLE_MS = RECYCLER_CYCLE_MS.pla;
-
-/** Base per-cycle yield by material (scales automatically with recyclerTechLevel) */
-export const MATERIAL_BASE_RECYCLE_YIELD: Record<FutureFilamentMaterial, number> = {
-  pla: 20,
-  petg: 16,
-  abs: 14,
-};
-
 /**
  * Filament Economy & Scaling Rule:
+ * - Discrete Spools: 1 Spool = 1 Inventory Slot = 1 Finished Print.
  * - PLA is ALWAYS free (`rawCost: 0`) so players can never economically softlock.
  * - Every future filament tier (e.g., ABS, TPU, Nylon, Carbon Fiber) MUST progressively
  *   increase in `rawCost` alongside longer cycle times and higher profit margins.
@@ -150,7 +158,7 @@ export const MATERIAL_META: Record<
     color: string;
     hex: number;
     rawCost: number;
-    sellGrams: number;
+    /** Quick-sell payout for 1 Spool */
     sellCoins: number;
   }
 > = {
@@ -159,39 +167,38 @@ export const MATERIAL_META: Record<
     color: '#38bdf8',
     hex: 0x14b8a6,
     rawCost: 0,
-    sellGrams: 20,
-    sellCoins: 15,
+    sellCoins: 10,
   },
   petg: {
     label: 'PETG',
     color: '#c084fc',
     hex: 0xa855f7,
     rawCost: 2,
-    sellGrams: 20,
-    sellCoins: 35,
+    sellCoins: 25,
   },
 };
-
-export const SELL_FILAMENT_BUNDLE = {
-  grams: MATERIAL_META.pla.sellGrams,
-  coins: MATERIAL_META.pla.sellCoins,
-} as const;
 
 export const CONTRACT_SLOT_COUNT = 3;
 export const CONTRACT_SKIP_COOLDOWN_MS = 15_000;
 
-export const STORAGE_RACK_CONFIG = {
-  baseMaxFilament: 100,
-  bonusPerLevel: 50,
-  baseCostCoins: 40,
-  costGrowthFactor: 1.75,
-} as const;
+/**
+ * Progressive unified Barn storage capacity tiers (1 Spool = 1 Finished Print = 1 Slot).
+ * Tier 0 is the starting capacity of 15 slots.
+ */
+export const STORAGE_TIERS: StorageTierConfig[] = [
+  { tier: 0, slots: 15, costCoins: 0, costGems: 0 },
+  { tier: 1, slots: 25, costCoins: 100, costGems: 0 },
+  { tier: 2, slots: 40, costCoins: 250, costGems: 5 },
+  { tier: 3, slots: 60, costCoins: 500, costGems: 15 },
+  { tier: 4, slots: 85, costCoins: 1000, costGems: 30 },
+  { tier: 5, slots: 120, costCoins: 2000, costGems: 60 },
+];
 
 export const STARTING_STATE = {
   coins: 100,
   gems: 0,
-  filament: { pla: 20, petg: 0 } as FilamentStock,
-  rackLevel: 0,
+  filament: { pla: 2, petg: 0 } as FilamentStock,
+  storageTier: 0,
   recyclerTechLevel: 1,
   petgUnlocked: false,
   facilityTier: 1,
@@ -205,14 +212,14 @@ export const STARTING_STATE = {
 
 /**
  * Global Extruder Tech upgrades (applies to ALL Recyclers simultaneously across
- * PLA, PETG, and future ABS tiers). Per-material cycle durations stay locked.
+ * PLA, PETG, and future ABS tiers). Speeds up cycle time and adds spool output at milestones.
  */
 export const RECYCLER_TECH_LEVELS: RecyclerTechLevelConfig[] = [
-  { level: 1, yieldMultiplier: 1.0, plaYieldGrams: 20, upgradeCostCoins: 0 },
-  { level: 2, yieldMultiplier: 1.4, plaYieldGrams: 28, upgradeCostCoins: 60 },
-  { level: 3, yieldMultiplier: 1.9, plaYieldGrams: 38, upgradeCostCoins: 130 },
-  { level: 4, yieldMultiplier: 2.5, plaYieldGrams: 50, upgradeCostCoins: 240 },
-  { level: 5, yieldMultiplier: 3.25, plaYieldGrams: 65, upgradeCostCoins: 420 },
+  { level: 1, cycleSpeedMultiplier: 1.0, spoolYield: 1, upgradeCostCoins: 0 },
+  { level: 2, cycleSpeedMultiplier: 0.85, spoolYield: 1, upgradeCostCoins: 60 },
+  { level: 3, cycleSpeedMultiplier: 0.80, spoolYield: 2, upgradeCostCoins: 150 },
+  { level: 4, cycleSpeedMultiplier: 0.65, spoolYield: 2, upgradeCostCoins: 300 },
+  { level: 5, cycleSpeedMultiplier: 0.60, spoolYield: 3, upgradeCostCoins: 550 },
 ];
 
 export const PRINTER_LEVELS: PrinterLevelConfig[] = [
@@ -250,7 +257,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     name: 'Cable Clip',
     shortName: 'Clips',
     material: 'pla',
-    filamentCost: 20,
+    filamentCost: 1,
     durationMs: 20_000,
     minPrinterLevel: 1,
     rewardCoins: 35,
@@ -263,7 +270,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     name: 'Mini Planter',
     shortName: 'Planters',
     material: 'pla',
-    filamentCost: 40,
+    filamentCost: 2,
     durationMs: 45_000,
     minPrinterLevel: 1,
     rewardCoins: 80,
@@ -276,12 +283,12 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     name: 'Phone Stand',
     shortName: 'Stands',
     material: 'pla',
-    filamentCost: 60,
+    filamentCost: 3,
     durationMs: 90_000,
     minPrinterLevel: 1,
     rewardCoins: 175,
     quickSellCoins: 60,
-    accentColor: '#a78bfa',
+    accentColor: '#818cf8',
     tagline: 'High-margin bestseller',
   },
   {
@@ -289,7 +296,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     name: 'Car Phone Mount',
     shortName: 'Mounts',
     material: 'petg',
-    filamentCost: 30,
+    filamentCost: 1,
     durationMs: 45_000,
     minPrinterLevel: 2,
     rewardCoins: 115,
@@ -302,12 +309,12 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     name: 'Drone Frame',
     shortName: 'Drones',
     material: 'petg',
-    filamentCost: 50,
+    filamentCost: 2,
     durationMs: 90_000,
     minPrinterLevel: 2,
     rewardCoins: 220,
     quickSellCoins: 100,
-    accentColor: '#c084fc',
+    accentColor: '#fb7185',
     tagline: 'Tough FPV quad chassis',
   },
 ];
@@ -438,32 +445,35 @@ export function createEmptyFilament(): FilamentStock {
   return { pla: 0, petg: 0 };
 }
 
-export function getTotalFilament(stock: FilamentStock): number {
-  return (stock.pla ?? 0) + (stock.petg ?? 0);
+export function getTotalSpools(stock: FilamentStock): number {
+  return Math.max(0, Math.floor(stock.pla ?? 0)) + Math.max(0, Math.floor(stock.petg ?? 0));
 }
 
-/**
- * Computes a deadlock-proof sell quote for a material. When stock is below the
- * default 20g bundle, sells the exact remaining grams for a proportional Coin payout.
- */
+export function getTotalFinishedPrints(inventory: FinishedInventory): number {
+  let total = 0;
+  for (const id of ORDER_IDS) {
+    total += Math.max(0, Math.floor(inventory[id] ?? 0));
+  }
+  return total;
+}
+
+/** Unified Barn slot usage: 1 Spool = 1 Finished Print = 1 Slot */
+export function getUsedStorage(stock: FilamentStock, inventory: FinishedInventory): number {
+  return getTotalSpools(stock) + getTotalFinishedPrints(inventory);
+}
+
+/** Per-spool quick-sell quote so players can always sell 1 spool (or more) to clear Barn space */
 export function getFilamentSellQuote(
   material: FilamentMaterial,
   stockAmount: number,
-  requestedGrams?: number,
-): { grams: number; coins: number } {
+  requestedSpools = 1,
+): { spools: number; coins: number } {
   const safeStock = Math.max(0, Math.floor(stockAmount));
-  if (safeStock <= 0) return { grams: 0, coins: 0 };
-  const meta = MATERIAL_META[material];
-  const target =
-    typeof requestedGrams === 'number' && Number.isFinite(requestedGrams)
-      ? Math.max(1, Math.floor(requestedGrams))
-      : meta.sellGrams;
-  const grams = Math.min(safeStock, target);
-  const coins =
-    grams === meta.sellGrams
-      ? meta.sellCoins
-      : Math.max(1, Math.round((grams / meta.sellGrams) * meta.sellCoins));
-  return { grams, coins };
+  if (safeStock <= 0) return { spools: 0, coins: 0 };
+  const target = Math.max(1, Math.floor(requestedSpools));
+  const spools = Math.min(safeStock, target);
+  const coins = spools * MATERIAL_META[material].sellCoins;
+  return { spools, coins };
 }
 
 export function createEmptyInventory(): FinishedInventory {
@@ -493,13 +503,17 @@ export function getRecyclerTechConfig(techLevel: number): RecyclerTechLevelConfi
 
 export function getRecyclerYieldForTech(
   techLevel: number,
-  material: FutureFilamentMaterial = 'pla',
+  _material: FutureFilamentMaterial = 'pla',
+): number {
+  return getRecyclerTechConfig(techLevel).spoolYield;
+}
+
+export function getRecyclerCycleMsForTech(
+  techLevel: number,
+  material: FilamentMaterial = 'pla',
 ): number {
   const cfg = getRecyclerTechConfig(techLevel);
-  if (material === 'pla') {
-    return cfg.plaYieldGrams;
-  }
-  return Math.round(MATERIAL_BASE_RECYCLE_YIELD[material] * cfg.yieldMultiplier);
+  return Math.max(1000, Math.round(RECYCLER_CYCLE_MS[material] * cfg.cycleSpeedMultiplier));
 }
 
 export function getNextRecyclerTechCost(currentTechLevel: number): number | null {
@@ -534,15 +548,29 @@ export function getOrderStatsForLevel(order: PrintOrderConfig, printerLevel: num
   };
 }
 
-export function getMaxFilament(rackLevel: number): number {
-  const safe = Math.max(0, Math.floor(rackLevel));
-  return STORAGE_RACK_CONFIG.baseMaxFilament + safe * STORAGE_RACK_CONFIG.bonusPerLevel;
+export const MAX_STORAGE_TIER = STORAGE_TIERS.length - 1;
+
+export function clampStorageTier(tier: number | undefined): number {
+  if (typeof tier !== 'number' || !Number.isFinite(tier)) return 0;
+  return Math.max(0, Math.min(MAX_STORAGE_TIER, Math.floor(tier)));
 }
 
-export function getRackUpgradeCost(rackLevel: number): number {
-  const safe = Math.max(0, Math.floor(rackLevel));
-  const raw = STORAGE_RACK_CONFIG.baseCostCoins * Math.pow(STORAGE_RACK_CONFIG.costGrowthFactor, safe);
-  return Math.round(raw / 5) * 5;
+export function getMaxStorageForTier(tier: number): number {
+  return STORAGE_TIERS[clampStorageTier(tier)].slots;
+}
+
+export function getNextStorageTier(currentTier: number): StorageUpgradeInfo | null {
+  const safe = clampStorageTier(currentTier);
+  if (safe >= MAX_STORAGE_TIER) return null;
+  const cur = STORAGE_TIERS[safe];
+  const next = STORAGE_TIERS[safe + 1];
+  return {
+    fromSlots: cur.slots,
+    toSlots: next.slots,
+    addedSlots: next.slots - cur.slots,
+    costCoins: next.costCoins,
+    costGems: next.costGems,
+  };
 }
 
 export function getFacilityConfig(tier: number): FacilityConfig {

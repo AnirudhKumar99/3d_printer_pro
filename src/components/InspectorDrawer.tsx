@@ -3,14 +3,14 @@ import {
   MAX_MACHINE_LEVEL,
   MAX_RECYCLER_TECH_LEVEL,
   PRINT_ORDERS,
-  RECYCLER_CYCLE_MS,
   clampMachineLevel,
   getNextPrinterUpgradeCost,
   getNextRecyclerTechCost,
   getOrderStatsForLevel,
   getPrinterLevelConfig,
+  getRecyclerCycleMsForTech,
   getRecyclerYieldForTech,
-  getTotalFilament,
+  getUsedStorage,
 } from '../config/gameConfig';
 import {
   formatDurationCompact,
@@ -18,10 +18,9 @@ import {
   getMachineStatus,
   useGameStore,
 } from '../store/gameStore';
+import { ItemIcon } from '../assets/itemIcons';
 import {
-  CarMountIcon,
   CoinIcon,
-  DroneFrameIcon,
   PetgSpoolIcon,
   PrinterIcon,
   RecyclerIcon,
@@ -46,7 +45,8 @@ export function InspectorDrawer() {
   const grid = useGameStore((s) => s.grid);
   const coins = useGameStore((s) => s.coins);
   const filament = useGameStore((s) => s.filament);
-  const maxFilament = useGameStore((s) => s.maxFilament);
+  const maxStorage = useGameStore((s) => s.maxStorage);
+  const finishedInventory = useGameStore((s) => s.finishedInventory);
   const recyclerTechLevel = useGameStore((s) => s.recyclerTechLevel);
   const petgUnlocked = useGameStore((s) => s.petgUnlocked);
   const inspectorTab = useGameStore((s) => s.inspectorTab);
@@ -75,8 +75,8 @@ export function InspectorDrawer() {
   const isMaxPrinterLevel = printerLevel >= MAX_MACHINE_LEVEL;
   const printerUpgradeCost = getNextPrinterUpgradeCost(printerLevel);
   const canAffordPrinterUpgrade = printerUpgradeCost !== null && coins >= printerUpgradeCost;
-  const totalFilament = getTotalFilament(filament);
-  const storageFull = totalFilament >= maxFilament;
+  const usedStorage = getUsedStorage(filament, finishedInventory);
+  const storageFull = usedStorage >= maxStorage;
   const remainingMs = machine.job ? getJobRemainingMs(machine.job, now) : 0;
 
   return (
@@ -200,9 +200,12 @@ export function InspectorDrawer() {
         {isRecycler && (() => {
           const plaYield = getRecyclerYieldForTech(recyclerTechLevel, 'pla');
           const petgYield = getRecyclerYieldForTech(recyclerTechLevel, 'petg');
+          const plaCycleMs = getRecyclerCycleMsForTech(recyclerTechLevel, 'pla');
+          const petgCycleMs = getRecyclerCycleMsForTech(recyclerTechLevel, 'petg');
           const isTechMax = recyclerTechLevel >= MAX_RECYCLER_TECH_LEVEL;
           const nextPla = isTechMax ? null : getRecyclerYieldForTech(recyclerTechLevel + 1, 'pla');
-          const nextPetg = isTechMax ? null : getRecyclerYieldForTech(recyclerTechLevel + 1, 'petg');
+          const nextPlaMs = isTechMax ? null : getRecyclerCycleMsForTech(recyclerTechLevel + 1, 'pla');
+          const nextPetgMs = isTechMax ? null : getRecyclerCycleMsForTech(recyclerTechLevel + 1, 'petg');
           const techCost = getNextRecyclerTechCost(recyclerTechLevel);
           const canAffordTech = techCost !== null && coins >= techCost;
           const activeMat = machine.job?.material === 'petg' ? 'petg' : 'pla';
@@ -222,8 +225,8 @@ export function InspectorDrawer() {
               )}
               {status === 'ready' && (() => {
                 const readyYield =
-                  machine.job?.rewardFilament ?? (activeMat === 'petg' ? petgYield : plaYield);
-                const wouldOverflow = totalFilament + readyYield > maxFilament;
+                  machine.job?.rewardSpools ?? (activeMat === 'petg' ? petgYield : plaYield);
+                const wouldOverflow = usedStorage + readyYield > maxStorage;
                 return (
                   <button
                     type="button"
@@ -238,8 +241,8 @@ export function InspectorDrawer() {
                     }`}
                   >
                     {wouldOverflow
-                      ? `Rack Full! (Need ${readyYield}g)`
-                      : `Collect +${readyYield}g ${activeMat.toUpperCase()}`}
+                      ? `Storage Full! (${usedStorage}/${maxStorage})`
+                      : `Collect +${readyYield} ${activeMat.toUpperCase()} ${readyYield === 1 ? 'Spool' : 'Spools'}`}
                   </button>
                 );
               })()}
@@ -250,18 +253,34 @@ export function InspectorDrawer() {
                   Global Recycler Stats
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-sky-300 font-semibold">PLA ({RECYCLER_CYCLE_MS.pla / 1000}s)</span>
-                  <span className="font-extrabold text-sky-300 tabular-nums">
-                    {plaYield}g
-                    {nextPla !== null && <span className="text-emerald-400 ml-1">→ {nextPla}g</span>}
+                  <span className="text-sky-300 font-semibold">
+                    PLA ({formatDurationCompact(plaCycleMs)}
+                    {nextPlaMs !== null && nextPlaMs < plaCycleMs
+                      ? ` → ${formatDurationCompact(nextPlaMs)}`
+                      : ''}
+                    )
+                  </span>
+                  <span className="font-extrabold text-sky-300 tabular-nums inline-flex items-center gap-1">
+                    <SpoolIcon className="w-3.5 h-3.5" />+{plaYield}
+                    {nextPla !== null && nextPla > plaYield && (
+                      <span className="text-emerald-400 ml-0.5">→ +{nextPla}</span>
+                    )}
                   </span>
                 </div>
                 {petgUnlocked && (
                   <div className="flex items-center justify-between text-xs">
-                    <span className="text-purple-300 font-semibold">PETG ({RECYCLER_CYCLE_MS.petg / 1000}s)</span>
-                    <span className="font-extrabold text-purple-300 tabular-nums">
-                      {petgYield}g
-                      {nextPetg !== null && <span className="text-emerald-400 ml-1">→ {nextPetg}g</span>}
+                    <span className="text-purple-300 font-semibold">
+                      PETG ({formatDurationCompact(petgCycleMs)}
+                      {nextPetgMs !== null && nextPetgMs < petgCycleMs
+                        ? ` → ${formatDurationCompact(nextPetgMs)}`
+                        : ''}
+                      )
+                    </span>
+                    <span className="font-extrabold text-purple-300 tabular-nums inline-flex items-center gap-1">
+                      <PetgSpoolIcon className="w-3.5 h-3.5" />+{petgYield}
+                      {nextPla !== null && nextPla > petgYield && (
+                        <span className="text-emerald-400 ml-0.5">→ +{nextPla}</span>
+                      )}
                     </span>
                   </div>
                 )}
@@ -278,7 +297,7 @@ export function InspectorDrawer() {
                   </span>
                 </div>
                 <p className="text-[10px] text-slate-400 leading-snug">
-                  Global upgrade in the Top Bar — boosts yield for <strong className="text-slate-200">all Recyclers</strong> across PLA &amp; PETG with locked cycle timers.
+                  Global upgrade in the Top Bar — speeds up cycles and boosts spool output for <strong className="text-slate-200">all Recyclers</strong>.
                 </p>
                 {!isTechMax && techCost !== null && (
                   <button
@@ -308,25 +327,44 @@ export function InspectorDrawer() {
         {!isRecycler && inspectorTab === 'orders' && (
           <>
             <div className="flex items-center justify-between text-[10px] px-0.5 font-semibold">
-              <span className="text-slate-400">Prints to stock</span>
-              <span className="tabular-nums flex items-center gap-1.5">
-                <span className="text-sky-300">{filament.pla}g PLA</span>
+              <span className="text-slate-400">Prints to Barn</span>
+              <span className="tabular-nums flex items-center gap-2">
+                <span
+                  className="inline-flex items-center gap-1 text-sky-300"
+                  title={`${filament.pla} PLA Spools`}
+                >
+                  <SpoolIcon className="w-3.5 h-3.5" />×{filament.pla}
+                </span>
                 {petgUnlocked && (
-                  <span className="text-purple-300">{filament.petg}g PETG</span>
+                  <span
+                    className="inline-flex items-center gap-1 text-purple-300"
+                    title={`${filament.petg} PETG Spools`}
+                  >
+                    <PetgSpoolIcon className="w-3.5 h-3.5" />×{filament.petg}
+                  </span>
                 )}
               </span>
             </div>
 
-            {status === 'ready' && (
-              <button
-                type="button"
-                onClick={() => collectMachine(machine.row, machine.col)}
-                className="w-full py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition active:scale-[0.98]"
-              >
-                Collect to Stock
-                {(machine.job?.tipCoins ?? 0) > 0 ? ` (+${machine.job?.tipCoins}c Tip)` : ''}
-              </button>
-            )}
+            {status === 'ready' && (() => {
+              const wouldOverflow = usedStorage + 1 > maxStorage;
+              return (
+                <button
+                  type="button"
+                  disabled={wouldOverflow}
+                  onClick={() => collectMachine(machine.row, machine.col)}
+                  className={`w-full py-2 rounded-xl text-xs font-extrabold transition active:scale-[0.98] ${
+                    wouldOverflow
+                      ? 'bg-rose-950/70 text-rose-300 border border-rose-500/40 cursor-not-allowed'
+                      : 'bg-amber-400 hover:bg-amber-300 text-slate-950'
+                  }`}
+                >
+                  {wouldOverflow
+                    ? `Storage Full! (${usedStorage}/${maxStorage})`
+                    : `Collect to Barn${(machine.job?.tipCoins ?? 0) > 0 ? ` (+${machine.job?.tipCoins}c Tip)` : ''}`}
+                </button>
+              );
+            })()}
 
             {status === 'working' && (
               <div className="bg-slate-800/90 border border-orange-500/35 rounded-xl p-2.5 text-[11px] text-slate-300">
@@ -338,11 +376,12 @@ export function InspectorDrawer() {
               </div>
             )}
 
-            <div className="flex flex-col gap-1.5">
+            <div className="flex flex-col gap-2 pt-2">
               {PRINT_ORDERS.filter((o) => petgUnlocked || o.material === 'pla').map((order) => {
                 const scaled = getOrderStatsForLevel(order, printerLevel);
                 const levelLocked = printerLevel < order.minPrinterLevel;
                 const stockForMat = filament[order.material] ?? 0;
+                const currentStock = finishedInventory[order.id] ?? 0;
                 const missingFilament = stockForMat < order.filamentCost;
                 const canStart = status === 'idle' && !levelLocked && !missingFilament;
 
@@ -352,7 +391,9 @@ export function InspectorDrawer() {
                     type="button"
                     disabled={!canStart}
                     onClick={() => startPrintOrder(machine.row, machine.col, order.id)}
-                    className={`w-full flex items-center justify-between gap-2 p-2.5 rounded-xl border text-left transition active:scale-[0.98] ${
+                    title={`${order.name} — ${order.filamentCost} ${order.material.toUpperCase()} ${order.filamentCost === 1 ? 'Spool' : 'Spools'} • ${formatDurationCompact(scaled.durationMs)}`}
+                    aria-label={`${order.name}, requires ${order.filamentCost} ${order.material.toUpperCase()} ${order.filamentCost === 1 ? 'spool' : 'spools'}, ${formatDurationCompact(scaled.durationMs)}`}
+                    className={`group relative w-full flex items-center gap-2.5 p-1.5 pr-2.5 rounded-xl border text-left transition active:scale-[0.98] ${
                       canStart
                         ? order.material === 'petg'
                           ? 'bg-purple-950/35 hover:bg-purple-900/45 border-purple-500/50'
@@ -360,35 +401,26 @@ export function InspectorDrawer() {
                         : 'bg-slate-800/75 border-slate-800 cursor-not-allowed'
                     }`}
                   >
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
-                        {order.id === 'car_phone_mount' ? (
-                          <CarMountIcon className="w-4 h-4 shrink-0" />
-                        ) : order.id === 'drone_frame' ? (
-                          <DroneFrameIcon className="w-4 h-4 shrink-0" />
-                        ) : (
-                          <span
-                            className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: order.accentColor }}
-                          />
-                        )}
-                        <span
-                          className={`text-xs font-extrabold truncate ${
-                            canStart ? 'text-slate-100' : 'text-slate-400'
-                          }`}
-                        >
-                          {order.name}
-                        </span>
-                      </div>
+                    <div
+                      className={`w-12 h-12 p-0.5 rounded-xl border flex items-center justify-center shrink-0 overflow-hidden ${
+                        order.material === 'petg'
+                          ? 'bg-purple-950/60 border-purple-500/40'
+                          : 'bg-slate-900/90 border-slate-700/80'
+                      } ${canStart ? '' : 'opacity-75'}`}
+                    >
+                      <ItemIcon itemId={order.id} />
+                    </div>
 
+                    {/* Filament Spool Cost & Duration across the card width */}
+                    <div className="min-w-0 flex-1 flex items-center gap-2">
                       {levelLocked ? (
-                        <div className="mt-1 inline-block text-[10px] font-extrabold text-amber-300 bg-amber-950/70 border border-amber-500/40 rounded px-1.5 py-0.5">
+                        <div className="inline-block text-[10px] font-extrabold text-amber-300 bg-amber-950/70 border border-amber-500/40 rounded px-1.5 py-0.5">
                           Requires Printer Lv.{order.minPrinterLevel}
                         </div>
                       ) : (
-                        <div className="flex items-center gap-2 mt-1 text-[11px] font-semibold">
+                        <>
                           <span
-                            className={`inline-flex items-center gap-0.5 tabular-nums ${
+                            className={`inline-flex items-center gap-1 text-xs font-extrabold tabular-nums whitespace-nowrap ${
                               missingFilament
                                 ? 'text-rose-400'
                                 : order.material === 'petg'
@@ -397,28 +429,46 @@ export function InspectorDrawer() {
                             }`}
                           >
                             {order.material === 'petg' ? (
-                              <PetgSpoolIcon className="w-3 h-3" />
+                              <PetgSpoolIcon className="w-4 h-4 shrink-0" />
                             ) : (
-                              <SpoolIcon className="w-3 h-3" />
+                              <SpoolIcon className="w-4 h-4 shrink-0" />
                             )}
-                            {order.filamentCost}g {order.material.toUpperCase()}
+                            ×{order.filamentCost}
                           </span>
-                          <span className="text-slate-600">•</span>
-                          <span className={canStart ? 'text-slate-300' : 'text-slate-500'}>
+                          <span className="text-slate-600 text-xs">•</span>
+                          <span
+                            className={`text-xs font-bold tabular-nums whitespace-nowrap ${
+                              canStart ? 'text-slate-200' : 'text-slate-500'
+                            }`}
+                          >
                             {formatDurationCompact(scaled.durationMs)}
                           </span>
-                        </div>
+                        </>
                       )}
                     </div>
 
-                    <div className={`shrink-0 flex flex-col items-end gap-0.5 ${canStart ? '' : 'opacity-60'}`}>
-                      <span className="text-[11px] font-extrabold text-slate-200">+1 Stock</span>
+                    <div className={`shrink-0 flex flex-col items-end gap-0.5 ${canStart ? '' : 'opacity-65'}`}>
+                      <span
+                        className={`text-[10px] font-extrabold tabular-nums px-1.5 py-0.5 rounded-md border ${
+                          currentStock > 0
+                            ? 'bg-slate-900/90 text-slate-200 border-slate-600/80'
+                            : 'bg-slate-900/60 text-slate-400 border-slate-800'
+                        }`}
+                        title={`${currentStock} currently in stock`}
+                      >
+                        {currentStock > 0 ? `×${currentStock}` : '+1'}
+                      </span>
                       {scaled.tipCoins > 0 && !levelLocked && (
-                        <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-amber-300">
-                          <CoinIcon className="w-3 h-3" />+{scaled.tipCoins} tip
+                        <span className="inline-flex items-center gap-0.5 text-[9px] font-extrabold text-amber-300">
+                          <CoinIcon className="w-2.5 h-2.5" />+{scaled.tipCoins}
                         </span>
                       )}
                     </div>
+
+                    {/* Hover name popup floating cleanly above the card (never obscures icon or roll count) */}
+                    <span className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute -top-2.5 left-2 px-2 py-0.5 rounded-md bg-slate-950 border border-slate-500/90 text-[10px] font-extrabold text-white shadow-xl whitespace-nowrap z-30">
+                      {order.name}
+                    </span>
                   </button>
                 );
               })}

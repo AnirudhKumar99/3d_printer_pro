@@ -3,7 +3,7 @@ import {
   MAX_RECYCLER_TECH_LEVEL,
   PETG_UNLOCK_COST_GEMS,
   getNextRecyclerTechCost,
-  getTotalFilament,
+  getUsedStorage,
 } from '../config/gameConfig';
 import { useGameStore } from '../store/gameStore';
 import { CoinIcon, GemIcon } from './Icons';
@@ -40,7 +40,8 @@ export function TopHud() {
   const coins = useGameStore((s) => s.coins);
   const gems = useGameStore((s) => s.gems);
   const filament = useGameStore((s) => s.filament);
-  const maxFilament = useGameStore((s) => s.maxFilament);
+  const finishedInventory = useGameStore((s) => s.finishedInventory);
+  const maxStorage = useGameStore((s) => s.maxStorage);
   const recyclerTechLevel = useGameStore((s) => s.recyclerTechLevel);
   const petgUnlocked = useGameStore((s) => s.petgUnlocked);
   const storagePulseAt = useGameStore((s) => s.storagePulseAt);
@@ -67,9 +68,9 @@ export function TopHud() {
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
-  const totalFilament = getTotalFilament(filament);
-  const isFull = totalFilament >= maxFilament;
-  const isNearFull = !isFull && totalFilament >= maxFilament * 0.85;
+  const usedStorage = getUsedStorage(filament, finishedInventory);
+  const isFull = usedStorage >= maxStorage;
+  const isNearFull = !isFull && usedStorage >= maxStorage * 0.85;
 
   const isTechMax = recyclerTechLevel >= MAX_RECYCLER_TECH_LEVEL;
   const techCost = getNextRecyclerTechCost(recyclerTechLevel);
@@ -131,11 +132,11 @@ export function TopHud() {
                 ? 'bg-amber-950/90 hover:bg-amber-900/90 border-amber-500/80 text-amber-200'
                 : 'bg-slate-900/88 hover:bg-slate-800 border-slate-700/85 hover:border-sky-400/60 text-sky-200'
           }`}
-          title="Open Storage & Inventory (upgrade rack, sell filaments & excess prints)"
+          title={`Open Barn Storage (${usedStorage} / ${maxStorage} slots — 1 Spool = 1 Print = 1 Slot)`}
         >
           <StorageBoxIcon className="w-3.5 h-3.5 shrink-0" />
           <span className="text-xs font-extrabold tabular-nums">
-            {totalFilament} / {maxFilament}g
+            {usedStorage} / {maxStorage}
           </span>
         </button>
 
@@ -151,7 +152,7 @@ export function TopHud() {
                 ? 'bg-teal-500/90 hover:bg-teal-400 text-slate-950 border-teal-300/80'
                 : 'bg-slate-900/75 text-slate-500 border-slate-700/70 cursor-not-allowed'
           }`}
-          title="Upgrade global filament yield for ALL Recyclers (PLA 5s / PETG 20s)"
+          title="Upgrade global Recycler speed and spool yield for ALL Recyclers"
         >
           <span>Extruder Lv.{recyclerTechLevel}</span>
           {isTechMax ? (
