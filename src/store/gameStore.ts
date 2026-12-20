@@ -7,18 +7,22 @@ import {
   GRID_ROWS,
   MACHINES,
   MAX_MACHINE_LEVEL,
+  MAX_RECYCLER_TECH_LEVEL,
   ORDER_IDS,
   PRINT_ORDER_MAP,
+  RECYCLER_PLA_CYCLE_MS,
   SELL_FILAMENT_BUNDLE,
   STARTING_STATE,
   STORAGE_KEY,
   clampMachineLevel,
+  clampRecyclerTechLevel,
   createEmptyInventory,
   getMaxFilament,
-  getNextUpgradeCost,
+  getNextPrinterUpgradeCost,
+  getNextRecyclerTechCost,
   getOrderStatsForLevel,
   getRackUpgradeCost,
-  getRecyclerLevelConfig,
+  getRecyclerYieldForTech,
   type ContractRequirement,
   type FinishedInventory,
   type MachineType,
@@ -40,7 +44,8 @@ export interface MachineEntity {
   type: MachineType;
   row: number;
   col: number;
-  level: number;
+  /** Individual upgrade level (1..5) used by 3D Printers only; omitted on Recyclers */
+  level?: number;
   job: ActiveJob | null;
 }
 
@@ -80,6 +85,7 @@ export interface PersistedGameState {
   filament: number;
   rackLevel: number;
   maxFilament: number;
+  recyclerTechLevel: number;
   finishedInventory: FinishedInventory;
   activeContracts: ContractSlot[];
   grid: GridCell[][];
@@ -104,7 +110,9 @@ export interface GameActions {
   processContractCooldowns: (now?: number) => boolean;
   /** Upgrade filament storage rack (+50g capacity) */
   upgradeStorageRack: () => boolean;
-  /** Upgrade a placed machine to the next level (1..5) */
+  /** Upgrade global Extruder Tech level (1..5) affecting all Recyclers */
+  upgradeRecyclerTech: () => boolean;
+  /** Upgrade a placed 3D Printer to the next level (1..5) */
   upgradeMachine: (row: number, col: number) => boolean;
   /** Sell 20g filament for 15 coins */
   sellFilament: () => boolean;
@@ -148,6 +156,7 @@ export interface GameState {
   filament: number;
   rackLevel: number;
   maxFilament: number;
+  recyclerTechLevel: number;
   finishedInventory: FinishedInventory;
   activeContracts: ContractSlot[];
   grid: GridCell[][];
@@ -210,14 +219,23 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
   const grid = createEmptyGrid();
   let nextMachineNum = 1;
   for (const p of STARTING_STATE.placements) {
-    grid[p.row][p.col] = {
-      id: `m_${nextMachineNum++}`,
-      type: p.type,
-      row: p.row,
-      col: p.col,
-      level: 1,
-      job: null,
-    };
+    grid[p.row][p.col] =
+      p.type === 'printer'
+        ? {
+            id: `m_${nextMachineNum++}`,
+            type: p.type,
+            row: p.row,
+            col: p.col,
+            level: 1,
+            job: null,
+          }
+        : {
+            id: `m_${nextMachineNum++}`,
+            type: p.type,
+            row: p.row,
+            col: p.col,
+            job: null,
+          };
   }
   const rackLevel = STARTING_STATE.rackLevel;
   return {
@@ -226,6 +244,7 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
     filament: STARTING_STATE.filament,
     rackLevel,
     maxFilament: getMaxFilament(rackLevel),
+    recyclerTechLevel: STARTING_STATE.recyclerTechLevel,
     finishedInventory: createEmptyInventory(),
     activeContracts: createInitialContracts(),
     grid,
@@ -378,15 +397,24 @@ function migrateGrid(rawGrid: unknown): GridCell[][] | null {
         }
       }
 
-      // Explicitly construct migrated entity so legacy fields (e.g., autoHopper) are stripped cleanly
-      migrated[r][c] = {
-        id: candidate.id,
-        type: candidate.type,
-        row: r,
-        col: c,
-        level: clampMachineLevel(candidate.level),
-        job: safeJob,
-      };
+      // Explicitly construct migrated entity (strips legacy autoHopper & recycler per-machine level)
+      migrated[r][c] =
+        candidate.type === 'printer'
+          ? {
+              id: candidate.id,
+              type: candidate.type,
+              row: r,
+              col: c,
+              level: clampMachineLevel(candidate.level),
+              job: safeJob,
+            }
+          : {
+              id: candidate.id,
+              type: candidate.type,
+              row: r,
+              col: c,
+              job: safeJob,
+            };
     }
   }
   return migrated;
@@ -422,12 +450,15 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
         ? Math.max(computedMax, Math.floor(parsed.maxFilament))
         : computedMax;
 
+    const recyclerTechLevel = clampRecyclerTechLevel(parsed.recyclerTechLevel);
+
     return {
       coins: Math.max(0, Math.floor(parsed.coins)),
       gems: Math.max(0, Math.floor(parsed.gems)),
       filament: Math.max(0, Math.floor(parsed.filament)),
       rackLevel,
       maxFilament,
+      recyclerTechLevel,
       finishedInventory: migrateInventory(parsed.finishedInventory),
       activeContracts: migrateContracts(parsed.activeContracts),
       grid: migratedGrid,
@@ -453,6 +484,7 @@ function writePersistedState(state: GameState): number {
       filament: state.filament,
       rackLevel: state.rackLevel,
       maxFilament: state.maxFilament,
+      recyclerTechLevel: state.recyclerTechLevel,
       finishedInventory: state.finishedInventory,
       activeContracts: state.activeContracts,
       grid: state.grid,
@@ -747,16 +779,41 @@ export const useGameStore = create<GameStore>((set, get) => {
       return true;
     },
 
+    upgradeRecyclerTech: () => {
+      const state = get();
+      if (state.recyclerTechLevel >= MAX_RECYCLER_TECH_LEVEL) return false;
+      const cost = getNextRecyclerTechCost(state.recyclerTechLevel);
+      if (cost === null || state.coins < cost) return false;
+
+      const nextTech = state.recyclerTechLevel + 1;
+      const nextCoins = state.coins - cost;
+      const updated: GameState = {
+        ...state,
+        coins: nextCoins,
+        recyclerTechLevel: nextTech,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        coins: nextCoins,
+        recyclerTechLevel: nextTech,
+        lastSavedAt: savedAt,
+      });
+      return true;
+    },
+
     upgradeMachine: (row, col) => {
       const state = get();
       if (!isValidCoord(row, col)) return false;
       const cell = state.grid[row][col];
-      if (!cell || cell.level >= MAX_MACHINE_LEVEL) return false;
+      // Only 3D Printers have per-machine upgrades; Recyclers use global recyclerTechLevel
+      if (!cell || cell.type !== 'printer') return false;
+      const curLevel = clampMachineLevel(cell.level);
+      if (curLevel >= MAX_MACHINE_LEVEL) return false;
 
-      const cost = getNextUpgradeCost(cell.type, cell.level);
+      const cost = getNextPrinterUpgradeCost(curLevel);
       if (cost === null || state.coins < cost) return false;
 
-      const nextLevel = cell.level + 1;
+      const nextLevel = curLevel + 1;
       const nextGrid = cloneGrid(state.grid);
       nextGrid[row][col] = {
         ...cell,
@@ -768,7 +825,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         row,
         col,
         `Lv.${nextLevel}!`,
-        cell.type === 'recycler' ? '#5eead4' : '#fdba74',
+        '#fdba74',
       );
       const updated: GameState = {
         ...state,
@@ -817,14 +874,23 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
 
       const nextGrid = cloneGrid(state.grid);
-      nextGrid[row][col] = {
-        id: `m_${state.nextMachineNum}`,
-        type: mode,
-        row,
-        col,
-        level: 1,
-        job: null,
-      };
+      nextGrid[row][col] =
+        mode === 'printer'
+          ? {
+              id: `m_${state.nextMachineNum}`,
+              type: mode,
+              row,
+              col,
+              level: 1,
+              job: null,
+            }
+          : {
+              id: `m_${state.nextMachineNum}`,
+              type: mode,
+              row,
+              col,
+              job: null,
+            };
       const nextCoins = state.coins - cfg.costCoins;
       const nextMachineNum = state.nextMachineNum + 1;
       const pendingFeedback = queueFeedback(
@@ -863,15 +929,15 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (!cell || cell.type !== 'recycler' || getMachineStatus(cell) !== 'idle') {
         return false;
       }
-      const lvlCfg = getRecyclerLevelConfig(cell.level);
+      const yieldGrams = getRecyclerYieldForTech(state.recyclerTechLevel, 'pla');
       const nextGrid = cloneGrid(state.grid);
       nextGrid[row][col] = {
         ...cell,
         job: {
           kind: 'recycle',
           startedAt: Date.now(),
-          durationMs: lvlCfg.cycleDurationMs,
-          rewardFilament: lvlCfg.yieldFilament,
+          durationMs: RECYCLER_PLA_CYCLE_MS,
+          rewardFilament: yieldGrams,
         },
       };
       const pendingFeedback = silent
@@ -901,7 +967,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const order = PRINT_ORDER_MAP[orderId];
       if (!order || state.filament < order.filamentCost) return false;
 
-      const scaled = getOrderStatsForLevel(order, cell.level);
+      const scaled = getOrderStatsForLevel(order, clampMachineLevel(cell.level));
       const nextGrid = cloneGrid(state.grid);
       nextGrid[row][col] = {
         ...cell,
@@ -966,7 +1032,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           set({ pendingFeedback });
           return { status: 'storage_full', text: 'Storage Full!', color: '#f87171' };
         }
-        const rawGain = job.rewardFilament ?? getRecyclerLevelConfig(cell.level).yieldFilament;
+        const rawGain = job.rewardFilament ?? getRecyclerYieldForTech(state.recyclerTechLevel, 'pla');
         const actualGain = Math.min(rawGain, spaceLeft);
         nextFilament = state.filament + actualGain;
         feedback = {

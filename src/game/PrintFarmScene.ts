@@ -86,18 +86,21 @@ export class PrintFarmScene extends Phaser.Scene {
       this.syncFromStore();
     });
 
-    // Pointer handlers for crisp isometric tile & machine picking
+    // Floor-plane isometric tile picking ONLY (no rectangular sprite hitboxes stealing back clicks!)
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      const coords = this.screenToIso(pointer.x, pointer.y);
+      const coords = this.screenToGrid(pointer.worldX, pointer.worldY);
       if (coords) {
         this.onTilePressed(coords.row, coords.col);
       }
     });
 
     this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
-      const coords = this.screenToIso(pointer.x, pointer.y);
+      const coords = this.screenToGrid(pointer.worldX, pointer.worldY);
       this.hoveredTile = coords;
       this.drawHoverHighlight();
+      if (this.input.manager?.canvas) {
+        this.input.manager.canvas.style.cursor = coords ? 'pointer' : 'default';
+      }
     });
 
     this.input.on('pointerout', () => {
@@ -166,11 +169,18 @@ export class PrintFarmScene extends Phaser.Scene {
     };
   }
 
-  private screenToIso(x: number, y: number): { row: number; col: number } | null {
-    const dx = (x - this.originX) / this.gridScale;
-    const dy = (y - this.originY) / this.gridScale;
-    const col = Math.floor((dx / (TILE_W * 0.5) + dy / (TILE_H * 0.5)) * 0.5 + 0.5);
-    const row = Math.floor((dy / (TILE_H * 0.5) - dx / (TILE_W * 0.5)) * 0.5 + 0.5);
+  /**
+   * Exact inverse 2:1 isometric floor-plane projection. Maps pointer world coordinates
+   * strictly to the diamond tile directly underneath the cursor, so tall sprites in front
+   * never steal clicks from tiles behind them.
+   */
+  private screenToGrid(worldX: number, worldY: number): { row: number; col: number } | null {
+    const dx = (worldX - this.originX) / this.gridScale;
+    const dy = (worldY - this.originY) / this.gridScale;
+    const u = (dx / (TILE_W * 0.5) + dy / (TILE_H * 0.5)) * 0.5;
+    const v = (dy / (TILE_H * 0.5) - dx / (TILE_W * 0.5)) * 0.5;
+    const col = Math.floor(u + 0.5);
+    const row = Math.floor(v + 0.5);
     if (row < 0 || row >= GRID_ROWS || col < 0 || col >= GRID_COLS) {
       return null;
     }
@@ -357,21 +367,28 @@ export class PrintFarmScene extends Phaser.Scene {
     const cell = state.grid[row][col];
 
     const showEmptyTargets = state.buildMode !== null || state.movingMachineCoords !== null;
-    if (!showEmptyTargets && !cell) return;
-    if (showEmptyTargets && cell) return;
-
+    const isValidTarget = showEmptyTargets ? !cell : cell !== null;
     const pos = this.isoToScreen(row, col);
     const hw = TILE_W * 0.48 * this.gridScale;
     const hh = TILE_H * 0.48 * this.gridScale;
-    const color = state.movingMachineCoords ? 0xbae6fd : state.buildMode ? 0xecfdf5 : 0x38bdf8;
 
-    this.hoverDiamond.lineStyle(2, color, 0.85);
+    if (isValidTarget) {
+      const color = state.movingMachineCoords ? 0xbae6fd : state.buildMode ? 0xecfdf5 : 0x38bdf8;
+      this.hoverDiamond.fillStyle(color, 0.14);
+      this.hoverDiamond.lineStyle(2.2, color, 0.92);
+    } else {
+      // Subtle floor-plane reticle so players always see the exact (row, col) diamond under cursor
+      this.hoverDiamond.lineStyle(1.4, 0x94a3b8, 0.55);
+    }
     this.hoverDiamond.beginPath();
     this.hoverDiamond.moveTo(pos.x, pos.y - hh);
     this.hoverDiamond.lineTo(pos.x + hw, pos.y);
     this.hoverDiamond.lineTo(pos.x, pos.y + hh);
     this.hoverDiamond.lineTo(pos.x - hw, pos.y);
     this.hoverDiamond.closePath();
+    if (isValidTarget) {
+      this.hoverDiamond.fillPath();
+    }
     this.hoverDiamond.strokePath();
   }
 
@@ -482,17 +499,7 @@ export class PrintFarmScene extends Phaser.Scene {
     sprite.setScale(baseScale);
     sprite.setDepth(entity.row + entity.col);
 
-    sprite.setInteractive({ useHandCursor: true });
-    sprite.on('pointerdown', (
-      _pointer: Phaser.Input.Pointer,
-      _lx: number,
-      _ly: number,
-      event: Phaser.Types.Input.EventData,
-    ) => {
-      event.stopPropagation();
-      const current = this.machineVisuals.get(entity.id);
-      if (current) this.onTilePressed(current.row, current.col);
-    });
+    // No setInteractive() on tall machine sprites — all clicks route through exact screenToGrid() floor picking!
 
     const statusDot = this.add.graphics();
     statusDot.setDepth(115 + entity.row + entity.col);
@@ -546,17 +553,6 @@ export class PrintFarmScene extends Phaser.Scene {
     pickup.setOrigin(0.5, 0.5);
     pickup.setDepth(120 + entity.row + entity.col);
     pickup.setVisible(false);
-    pickup.setInteractive({ useHandCursor: true });
-    pickup.on('pointerdown', (
-      _pointer: Phaser.Input.Pointer,
-      _lx: number,
-      _ly: number,
-      event: Phaser.Types.Input.EventData,
-    ) => {
-      event.stopPropagation();
-      const current = this.machineVisuals.get(entity.id);
-      if (current) this.onTilePressed(current.row, current.col);
-    });
 
     const fullTag = this.add.text(0, 0, 'FULL', {
       fontFamily: 'Inter, system-ui, sans-serif',
@@ -575,7 +571,7 @@ export class PrintFarmScene extends Phaser.Scene {
       type: entity.type,
       row: entity.row,
       col: entity.col,
-      level: entity.level,
+      level: entity.level ?? 1,
       sprite,
       statusDot,
       levelBadgeBg,
@@ -600,7 +596,8 @@ export class PrintFarmScene extends Phaser.Scene {
 
   private drawLevelBadge(v: MachineVisual): void {
     v.levelBadgeBg.clear();
-    if (v.level < 2) {
+    // Only 3D Printers display individual Lv.X badges; Recyclers share global Extruder Tech
+    if (v.type !== 'printer' || v.level < 2) {
       v.levelBadgeBg.setVisible(false);
       v.levelBadgeText.setVisible(false);
       return;
@@ -609,8 +606,8 @@ export class PrintFarmScene extends Phaser.Scene {
     const bx = pos.x + 28 * this.gridScale;
     const by = pos.y + 8 * this.gridScale;
     const isMax = v.level >= MAX_MACHINE_LEVEL;
-    const bgHex = isMax ? 0xf59e0b : v.type === 'recycler' ? 0x0f766e : 0xc2410c;
-    const borderHex = isMax ? 0xfef08a : v.type === 'recycler' ? 0x5eead4 : 0xfdba74;
+    const bgHex = isMax ? 0xf59e0b : 0xc2410c;
+    const borderHex = isMax ? 0xfef08a : 0xfdba74;
     const w = 28;
     const h = 15;
 
@@ -746,12 +743,13 @@ export class PrintFarmScene extends Phaser.Scene {
     now: number,
     storageFull: boolean,
   ): void {
-    // Keep level badge synced
-    if (v.level !== entity.level) {
-      v.level = entity.level;
+    // Keep level badge synced for 3D Printers
+    const nextLevel = entity.type === 'printer' ? (entity.level ?? 1) : 1;
+    if (v.level !== nextLevel) {
+      v.level = nextLevel;
       this.drawLevelBadge(v);
       this.popMachineBounce(v.id, 1.13);
-      this.spawnBurst(v.row, v.col, entity.type === 'recycler' ? 0x2dd4bf : 0xfbbf24);
+      this.spawnBurst(v.row, v.col, 0xfbbf24);
     }
 
     const status = getMachineStatus(entity, now);

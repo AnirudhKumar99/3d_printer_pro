@@ -1,4 +1,9 @@
-import { SELL_FILAMENT_BUNDLE, getRackUpgradeCost } from '../config/gameConfig';
+import {
+  MAX_RECYCLER_TECH_LEVEL,
+  SELL_FILAMENT_BUNDLE,
+  getNextRecyclerTechCost,
+  getRackUpgradeCost,
+} from '../config/gameConfig';
 import { useGameStore } from '../store/gameStore';
 import { CoinIcon, GemIcon, SpoolIcon } from './Icons';
 
@@ -8,8 +13,10 @@ export function TopHud() {
   const filament = useGameStore((s) => s.filament);
   const maxFilament = useGameStore((s) => s.maxFilament);
   const rackLevel = useGameStore((s) => s.rackLevel);
+  const recyclerTechLevel = useGameStore((s) => s.recyclerTechLevel);
   const sellFilament = useGameStore((s) => s.sellFilament);
   const upgradeStorageRack = useGameStore((s) => s.upgradeStorageRack);
+  const upgradeRecyclerTech = useGameStore((s) => s.upgradeRecyclerTech);
   const resetGame = useGameStore((s) => s.resetGame);
 
   const canSell = filament >= SELL_FILAMENT_BUNDLE.grams;
@@ -17,6 +24,10 @@ export function TopHud() {
   const canUpgradeRack = coins >= rackCost;
   const isFull = filament >= maxFilament;
   const isNearFull = !isFull && filament >= maxFilament * 0.85;
+
+  const isTechMax = recyclerTechLevel >= MAX_RECYCLER_TECH_LEVEL;
+  const techCost = getNextRecyclerTechCost(recyclerTechLevel);
+  const canUpgradeTech = techCost !== null && coins >= techCost;
 
   const handleReset = () => {
     if (window.confirm('Reset PrintFarm progress back to starter garage?')) {
@@ -26,8 +37,8 @@ export function TopHud() {
 
   return (
     <header className="pointer-events-none absolute top-0 inset-x-0 z-20 px-4 safe-top flex items-center justify-between gap-2 flex-wrap">
-      {/* Title + Resource Pills + Storage Rack Upgrade */}
-      <div className="pointer-events-auto flex items-center gap-2 flex-wrap">
+      {/* Title + Resource Pills + Global Upgrades */}
+      <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap">
         <div className="hidden lg:flex items-center gap-1.5 mr-1">
           <span className="inline-block w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.75)]" />
           <span className="text-[11px] font-bold uppercase tracking-wider text-slate-300/90">
@@ -79,6 +90,29 @@ export function TopHud() {
           <span className={canUpgradeRack ? 'text-sky-950/90' : 'text-rose-400'}>
             ({rackCost}c)
           </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => upgradeRecyclerTech()}
+          disabled={isTechMax || !canUpgradeTech}
+          className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-md transition active:scale-95 ${
+            isTechMax
+              ? 'bg-teal-950/90 text-teal-300 border-teal-500/60 cursor-default'
+              : canUpgradeTech
+                ? 'bg-teal-500/90 hover:bg-teal-400 text-slate-950 border-teal-300/80'
+                : 'bg-slate-900/75 text-slate-500 border-slate-700/70 cursor-not-allowed'
+          }`}
+          title="Upgrade global filament yield for ALL Recyclers (5s flat cycle)"
+        >
+          <span>Extruder Tech Lv.{recyclerTechLevel}</span>
+          {isTechMax ? (
+            <span className="text-amber-300">MAX</span>
+          ) : (
+            <span className={canUpgradeTech ? 'text-teal-950/90' : 'text-rose-400'}>
+              ({techCost}c)
+            </span>
+          )}
         </button>
       </div>
 

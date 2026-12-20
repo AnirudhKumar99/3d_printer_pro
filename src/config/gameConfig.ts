@@ -1,13 +1,17 @@
 export type MachineType = 'recycler' | 'printer';
 
+export type FilamentMaterial = 'pla' | 'petg' | 'abs';
+
 export type OrderId = 'cable_clip' | 'mini_planter' | 'phone_stand';
 
 export type FinishedInventory = Record<OrderId, number>;
 
-export interface RecyclerLevelConfig {
+export interface RecyclerTechLevelConfig {
   level: number;
-  yieldFilament: number;
-  cycleDurationMs: number;
+  /** Output multiplier applied to any material's base recycler yield */
+  yieldMultiplier: number;
+  /** Pre-tuned PLA yield in grams for clarity */
+  plaYieldGrams: number;
   upgradeCostCoins: number;
 }
 
@@ -64,6 +68,17 @@ export const AUTO_SAVE_INTERVAL_MS = 3000;
 export const SIM_TICK_MS = 250;
 
 export const MAX_MACHINE_LEVEL = 5;
+export const MAX_RECYCLER_TECH_LEVEL = 5;
+
+/** Flat synchronized PLA cycle duration across all Recyclers and tech levels */
+export const RECYCLER_PLA_CYCLE_MS = 5000;
+
+/** Base per-cycle yield by material (scales automatically with recyclerTechLevel) */
+export const MATERIAL_BASE_RECYCLE_YIELD: Record<FilamentMaterial, number> = {
+  pla: 20,
+  petg: 16,
+  abs: 14,
+};
 
 export const CONTRACT_SLOT_COUNT = 3;
 export const CONTRACT_SKIP_COOLDOWN_MS = 15_000;
@@ -85,18 +100,23 @@ export const STARTING_STATE = {
   gems: 0,
   filament: 20,
   rackLevel: 0,
+  recyclerTechLevel: 1,
   placements: [
     { row: 1, col: 1, type: 'recycler' as MachineType },
     { row: 2, col: 2, type: 'printer' as MachineType },
   ],
 } as const;
 
-export const RECYCLER_LEVELS: RecyclerLevelConfig[] = [
-  { level: 1, yieldFilament: 20, cycleDurationMs: 5000, upgradeCostCoins: 0 },
-  { level: 2, yieldFilament: 28, cycleDurationMs: 4500, upgradeCostCoins: 60 },
-  { level: 3, yieldFilament: 38, cycleDurationMs: 4000, upgradeCostCoins: 130 },
-  { level: 4, yieldFilament: 50, cycleDurationMs: 3600, upgradeCostCoins: 240 },
-  { level: 5, yieldFilament: 65, cycleDurationMs: 3200, upgradeCostCoins: 420 },
+/**
+ * Global Extruder Tech upgrades (applies to ALL Recyclers simultaneously across
+ * PLA now and future PETG / ABS tiers). Cycle duration remains locked at 5s.
+ */
+export const RECYCLER_TECH_LEVELS: RecyclerTechLevelConfig[] = [
+  { level: 1, yieldMultiplier: 1.0, plaYieldGrams: 20, upgradeCostCoins: 0 },
+  { level: 2, yieldMultiplier: 1.4, plaYieldGrams: 28, upgradeCostCoins: 60 },
+  { level: 3, yieldMultiplier: 1.9, plaYieldGrams: 38, upgradeCostCoins: 130 },
+  { level: 4, yieldMultiplier: 2.5, plaYieldGrams: 50, upgradeCostCoins: 240 },
+  { level: 5, yieldMultiplier: 3.25, plaYieldGrams: 65, upgradeCostCoins: 420 },
 ];
 
 export const PRINTER_LEVELS: PrinterLevelConfig[] = [
@@ -114,8 +134,8 @@ export const MACHINES: Record<MachineType, MachineConfig> = {
     shortLabel: 'Recycler',
     costCoins: 50,
     accentColor: '#14b8a6',
-    cycleDurationMs: RECYCLER_LEVELS[0].cycleDurationMs,
-    yieldFilament: RECYCLER_LEVELS[0].yieldFilament,
+    cycleDurationMs: RECYCLER_PLA_CYCLE_MS,
+    yieldFilament: RECYCLER_TECH_LEVELS[0].plaYieldGrams,
   },
   printer: {
     type: 'printer',
@@ -260,9 +280,31 @@ export function clampMachineLevel(level: number | undefined): number {
   return Math.max(1, Math.min(MAX_MACHINE_LEVEL, Math.floor(level)));
 }
 
-export function getRecyclerLevelConfig(level: number): RecyclerLevelConfig {
-  const safe = clampMachineLevel(level);
-  return RECYCLER_LEVELS[safe - 1];
+export function clampRecyclerTechLevel(level: number | undefined): number {
+  if (typeof level !== 'number' || Number.isNaN(level)) return 1;
+  return Math.max(1, Math.min(MAX_RECYCLER_TECH_LEVEL, Math.floor(level)));
+}
+
+export function getRecyclerTechConfig(techLevel: number): RecyclerTechLevelConfig {
+  const safe = clampRecyclerTechLevel(techLevel);
+  return RECYCLER_TECH_LEVELS[safe - 1];
+}
+
+export function getRecyclerYieldForTech(
+  techLevel: number,
+  material: FilamentMaterial = 'pla',
+): number {
+  const cfg = getRecyclerTechConfig(techLevel);
+  if (material === 'pla') {
+    return cfg.plaYieldGrams;
+  }
+  return Math.round(MATERIAL_BASE_RECYCLE_YIELD[material] * cfg.yieldMultiplier);
+}
+
+export function getNextRecyclerTechCost(currentTechLevel: number): number | null {
+  const safe = clampRecyclerTechLevel(currentTechLevel);
+  if (safe >= MAX_RECYCLER_TECH_LEVEL) return null;
+  return RECYCLER_TECH_LEVELS[safe].upgradeCostCoins;
 }
 
 export function getPrinterLevelConfig(level: number): PrinterLevelConfig {
@@ -270,12 +312,9 @@ export function getPrinterLevelConfig(level: number): PrinterLevelConfig {
   return PRINTER_LEVELS[safe - 1];
 }
 
-export function getNextUpgradeCost(type: MachineType, currentLevel: number): number | null {
+export function getNextPrinterUpgradeCost(currentLevel: number): number | null {
   const safe = clampMachineLevel(currentLevel);
   if (safe >= MAX_MACHINE_LEVEL) return null;
-  if (type === 'recycler') {
-    return RECYCLER_LEVELS[safe].upgradeCostCoins;
-  }
   return PRINTER_LEVELS[safe].upgradeCostCoins;
 }
 

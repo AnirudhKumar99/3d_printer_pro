@@ -1,11 +1,15 @@
 import { useEffect, useState } from 'react';
 import {
   MAX_MACHINE_LEVEL,
+  MAX_RECYCLER_TECH_LEVEL,
   PRINT_ORDERS,
-  getNextUpgradeCost,
+  RECYCLER_PLA_CYCLE_MS,
+  clampMachineLevel,
+  getNextPrinterUpgradeCost,
+  getNextRecyclerTechCost,
   getOrderStatsForLevel,
   getPrinterLevelConfig,
-  getRecyclerLevelConfig,
+  getRecyclerYieldForTech,
 } from '../config/gameConfig';
 import {
   formatDurationCompact,
@@ -34,12 +38,14 @@ export function InspectorDrawer() {
   const coins = useGameStore((s) => s.coins);
   const filament = useGameStore((s) => s.filament);
   const maxFilament = useGameStore((s) => s.maxFilament);
+  const recyclerTechLevel = useGameStore((s) => s.recyclerTechLevel);
   const inspectorTab = useGameStore((s) => s.inspectorTab);
   const setInspectorTab = useGameStore((s) => s.setInspectorTab);
   const closeInspector = useGameStore((s) => s.closeInspector);
   const startMoveMode = useGameStore((s) => s.startMoveMode);
   const startPrintOrder = useGameStore((s) => s.startPrintOrder);
   const upgradeMachine = useGameStore((s) => s.upgradeMachine);
+  const upgradeRecyclerTech = useGameStore((s) => s.upgradeRecyclerTech);
   const startRecycler = useGameStore((s) => s.startRecycler);
   const collectMachine = useGameStore((s) => s.collectMachine);
 
@@ -57,9 +63,10 @@ export function InspectorDrawer() {
 
   const isRecycler = machine.type === 'recycler';
   const status = getMachineStatus(machine, now);
-  const isMaxLevel = machine.level >= MAX_MACHINE_LEVEL;
-  const upgradeCost = getNextUpgradeCost(machine.type, machine.level);
-  const canAffordUpgrade = upgradeCost !== null && coins >= upgradeCost;
+  const printerLevel = clampMachineLevel(machine.level);
+  const isMaxPrinterLevel = printerLevel >= MAX_MACHINE_LEVEL;
+  const printerUpgradeCost = getNextPrinterUpgradeCost(printerLevel);
+  const canAffordPrinterUpgrade = printerUpgradeCost !== null && coins >= printerUpgradeCost;
   const storageFull = filament >= maxFilament;
   const remainingMs = machine.job ? getJobRemainingMs(machine.job, now) : 0;
 
@@ -94,17 +101,22 @@ export function InspectorDrawer() {
 
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span
-              className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md shrink-0 ${
-                isMaxLevel
-                  ? 'bg-amber-400 text-slate-950'
-                  : isRecycler
-                    ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
+            {!isRecycler && (
+              <span
+                className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md shrink-0 ${
+                  isMaxPrinterLevel
+                    ? 'bg-amber-400 text-slate-950'
                     : 'bg-orange-500/20 text-orange-300 border border-orange-500/40'
-              }`}
-            >
-              Lv.{machine.level}
-            </span>
+                }`}
+              >
+                Lv.{printerLevel}
+              </span>
+            )}
+            {isRecycler && (
+              <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md shrink-0 bg-teal-500/20 text-teal-300 border border-teal-500/40">
+                Global Lv.{recyclerTechLevel}
+              </span>
+            )}
             <p className="text-[10px] text-slate-400 whitespace-nowrap truncate">
               <span>({machine.row},{machine.col})</span>
               <span className="mx-1">•</span>
@@ -174,10 +186,13 @@ export function InspectorDrawer() {
 
       {/* Scrollable Content */}
       <div className="flex-1 overflow-y-auto px-3.5 py-2.5 flex flex-col gap-2.5">
-        {/* RECYCLER INSPECTOR */}
+        {/* RECYCLER INSPECTOR (Global Extruder Tech) */}
         {isRecycler && (() => {
-          const cur = getRecyclerLevelConfig(machine.level);
-          const next = isMaxLevel ? null : getRecyclerLevelConfig(machine.level + 1);
+          const curYield = getRecyclerYieldForTech(recyclerTechLevel, 'pla');
+          const isTechMax = recyclerTechLevel >= MAX_RECYCLER_TECH_LEVEL;
+          const nextYield = isTechMax ? null : getRecyclerYieldForTech(recyclerTechLevel + 1, 'pla');
+          const techCost = getNextRecyclerTechCost(recyclerTechLevel);
+          const canAffordTech = techCost !== null && coins >= techCost;
 
           return (
             <>
@@ -187,7 +202,7 @@ export function InspectorDrawer() {
                   onClick={() => startRecycler(machine.row, machine.col)}
                   className="w-full py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-extrabold transition active:scale-[0.98]"
                 >
-                  Start Recycle ({formatDurationCompact(cur.cycleDurationMs)})
+                  Start Recycle ({formatDurationCompact(RECYCLER_PLA_CYCLE_MS)})
                 </button>
               )}
               {status === 'ready' && (
@@ -203,65 +218,62 @@ export function InspectorDrawer() {
                 >
                   {storageFull
                     ? 'Storage Full — Free Space'
-                    : `Collect +${machine.job?.rewardFilament ?? cur.yieldFilament}g PLA`}
+                    : `Collect +${machine.job?.rewardFilament ?? curYield}g PLA`}
                 </button>
               )}
 
-              {/* Stats Card */}
+              {/* Global Stats Card */}
               <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-2.5 flex flex-col gap-1.5">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                  Machine Stats
+                  Global Recycler Stats
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300">Yield / Cycle</span>
+                  <span className="text-slate-300">PLA Yield / Cycle</span>
                   <span className="font-extrabold text-sky-300 tabular-nums">
-                    {cur.yieldFilament}g
-                    {next && (
-                      <span className="text-emerald-400 ml-1">→ {next.yieldFilament}g</span>
+                    {curYield}g
+                    {nextYield !== null && (
+                      <span className="text-emerald-400 ml-1">→ {nextYield}g</span>
                     )}
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300">Cycle Time</span>
+                  <span className="text-slate-300">Synced Cycle Time</span>
                   <span className="font-extrabold text-slate-100 tabular-nums">
-                    {(cur.cycleDurationMs / 1000).toFixed(1)}s
-                    {next && (
-                      <span className="text-emerald-400 ml-1">
-                        → {(next.cycleDurationMs / 1000).toFixed(1)}s
-                      </span>
-                    )}
+                    {(RECYCLER_PLA_CYCLE_MS / 1000).toFixed(1)}s
                   </span>
                 </div>
               </div>
 
-              {/* Upgrade Card */}
-              <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-2.5 flex flex-col gap-2">
+              {/* Shortcut to Global Extruder Tech */}
+              <div className="bg-slate-800/90 border border-teal-500/35 rounded-xl p-2.5 flex flex-col gap-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-slate-100">
-                    {isMaxLevel ? 'Max Level Reached' : `Upgrade to Lv.${machine.level + 1}`}
+                  <span className="text-xs font-extrabold text-teal-200">
+                    Extruder Tech Lv.{recyclerTechLevel}
                   </span>
                   <span className="text-[10px] font-semibold text-slate-400">
-                    {machine.level}/{MAX_MACHINE_LEVEL}
+                    {recyclerTechLevel}/{MAX_RECYCLER_TECH_LEVEL}
                   </span>
                 </div>
-
-                {!isMaxLevel && upgradeCost !== null && (
+                <p className="text-[10px] text-slate-400 leading-snug">
+                  Global upgrade in the Top Bar — boosts filament yield for <strong className="text-slate-200">all Recyclers</strong> while keeping timers synced at 5.0s.
+                </p>
+                {!isTechMax && techCost !== null && (
                   <button
                     type="button"
-                    disabled={!canAffordUpgrade}
-                    onClick={() => upgradeMachine(machine.row, machine.col)}
-                    className={`w-full flex items-center justify-center gap-1 py-2 rounded-xl text-xs font-extrabold border transition active:scale-[0.98] ${
-                      canAffordUpgrade
+                    disabled={!canAffordTech}
+                    onClick={() => upgradeRecyclerTech()}
+                    className={`w-full flex items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-extrabold border transition active:scale-[0.98] ${
+                      canAffordTech
                         ? 'bg-teal-500 hover:bg-teal-400 text-slate-950 border-teal-300/80'
                         : 'bg-slate-900/80 text-slate-500 border-slate-700 cursor-not-allowed'
                     }`}
                   >
-                    <span>Upgrade</span>
-                    <span className={canAffordUpgrade ? 'text-slate-950' : 'text-rose-400'}>
-                      ({upgradeCost}
+                    <span>Upgrade Global Tech</span>
+                    <span className={canAffordTech ? 'text-slate-950' : 'text-rose-400'}>
+                      ({techCost}
                     </span>
                     <CoinIcon className="w-3.5 h-3.5" />
-                    <span className={canAffordUpgrade ? 'text-slate-950' : 'text-rose-400'}>)</span>
+                    <span className={canAffordTech ? 'text-slate-950' : 'text-rose-400'}>)</span>
                   </button>
                 )}
               </div>
@@ -306,7 +318,7 @@ export function InspectorDrawer() {
 
             <div className="flex flex-col gap-1.5">
               {PRINT_ORDERS.map((order) => {
-                const scaled = getOrderStatsForLevel(order, machine.level);
+                const scaled = getOrderStatsForLevel(order, printerLevel);
                 const missingFilament = filament < order.filamentCost;
                 const canStart = status === 'idle' && !missingFilament;
 
@@ -369,8 +381,8 @@ export function InspectorDrawer() {
 
         {/* PRINTER — UPGRADE TAB */}
         {!isRecycler && inspectorTab === 'upgrade' && (() => {
-          const cur = getPrinterLevelConfig(machine.level);
-          const next = isMaxLevel ? null : getPrinterLevelConfig(machine.level + 1);
+          const cur = getPrinterLevelConfig(printerLevel);
+          const next = isMaxPrinterLevel ? null : getPrinterLevelConfig(printerLevel + 1);
           const curSpeedPct = Math.round((1 - cur.durationMultiplier) * 100);
           const nextSpeedPct = next ? Math.round((1 - next.durationMultiplier) * 100) : null;
           const curTipPct = Math.round((cur.coinMultiplier - 1) * 100);
@@ -408,30 +420,30 @@ export function InspectorDrawer() {
               <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-2.5 flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-slate-100">
-                    {isMaxLevel ? 'Max Level Reached' : `Upgrade to Lv.${machine.level + 1}`}
+                    {isMaxPrinterLevel ? 'Max Level Reached' : `Upgrade to Lv.${printerLevel + 1}`}
                   </span>
                   <span className="text-[10px] font-semibold text-slate-400">
-                    {machine.level}/{MAX_MACHINE_LEVEL}
+                    {printerLevel}/{MAX_MACHINE_LEVEL}
                   </span>
                 </div>
 
-                {!isMaxLevel && upgradeCost !== null && (
+                {!isMaxPrinterLevel && printerUpgradeCost !== null && (
                   <button
                     type="button"
-                    disabled={!canAffordUpgrade}
+                    disabled={!canAffordPrinterUpgrade}
                     onClick={() => upgradeMachine(machine.row, machine.col)}
                     className={`w-full flex items-center justify-center gap-1 py-2 rounded-xl text-xs font-extrabold border transition active:scale-[0.98] ${
-                      canAffordUpgrade
+                      canAffordPrinterUpgrade
                         ? 'bg-orange-500 hover:bg-orange-400 text-slate-950 border-orange-300/80'
                         : 'bg-slate-900/80 text-slate-500 border-slate-700 cursor-not-allowed'
                     }`}
                   >
                     <span>Upgrade</span>
-                    <span className={canAffordUpgrade ? 'text-slate-950' : 'text-rose-400'}>
-                      ({upgradeCost}
+                    <span className={canAffordPrinterUpgrade ? 'text-slate-950' : 'text-rose-400'}>
+                      ({printerUpgradeCost}
                     </span>
                     <CoinIcon className="w-3.5 h-3.5" />
-                    <span className={canAffordUpgrade ? 'text-slate-950' : 'text-rose-400'}>)</span>
+                    <span className={canAffordPrinterUpgrade ? 'text-slate-950' : 'text-rose-400'}>)</span>
                   </button>
                 )}
               </div>

@@ -26,7 +26,8 @@ export function BottomBar() {
       {movingEntity && (
         <div className="pointer-events-auto mx-auto flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-sky-950/95 border border-sky-400/70 backdrop-blur-md shadow-2xl animate-fade-in">
           <span className="text-xs font-extrabold text-sky-200">
-            Select an empty tile to move {MACHINES[movingEntity.type].shortLabel} (Lv.{movingEntity.level})
+            Select an empty tile to move {MACHINES[movingEntity.type].shortLabel}
+            {movingEntity.type === 'printer' ? ` (Lv.${movingEntity.level ?? 1})` : ''}
           </span>
           <button
             type="button"
