@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   MAX_RECYCLER_TECH_LEVEL,
   PETG_UNLOCK_COST_GEMS,
+  formatRolls,
   getNextRecyclerTechCost,
   getTotalFilament,
 } from '../config/gameConfig';
@@ -131,11 +132,12 @@ export function TopHud() {
                 ? 'bg-amber-950/90 hover:bg-amber-900/90 border-amber-500/80 text-amber-200'
                 : 'bg-slate-900/88 hover:bg-slate-800 border-slate-700/85 hover:border-sky-400/60 text-sky-200'
           }`}
-          title="Open Storage & Inventory (upgrade rack, sell filaments & excess prints)"
+          title={`Open Storage & Inventory (${totalFilament}g / ${maxFilament}g • 1 roll = 10g)`}
         >
           <StorageBoxIcon className="w-3.5 h-3.5 shrink-0" />
           <span className="text-xs font-extrabold tabular-nums">
-            {totalFilament} / {maxFilament}g
+            {formatRolls(totalFilament)} / {formatRolls(maxFilament)}
+            <span className="hidden sm:inline text-[10px] font-semibold opacity-75 ml-1">rolls</span>
           </span>
         </button>
 

@@ -436,6 +436,17 @@ export const CONTRACT_TEMPLATES: ContractTemplate[] = [
   },
 ];
 
+export const FILAMENT_ROLL_GRAMS = 10;
+
+export function gramsToRolls(grams: number): number {
+  return Math.round((grams / FILAMENT_ROLL_GRAMS) * 10) / 10;
+}
+
+export function formatRolls(grams: number): string {
+  const rolls = gramsToRolls(grams);
+  return Number.isInteger(rolls) ? String(rolls) : rolls.toFixed(1);
+}
+
 export function createEmptyFilament(): FilamentStock {
   return { pla: 0, petg: 0 };
 }

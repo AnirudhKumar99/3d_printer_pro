@@ -2,6 +2,7 @@ import {
   ACTIVE_MATERIALS,
   MATERIAL_META,
   PRINT_ORDERS,
+  formatRolls,
   getFilamentSellQuote,
   getRackUpgradeCost,
   getTotalFilament,
@@ -119,8 +120,9 @@ export function StorageModal() {
                     className={`font-extrabold tabular-nums ${
                       isFull ? 'text-rose-400' : isNearFull ? 'text-amber-300' : 'text-sky-300'
                     }`}
+                    title={`${totalFilament}g / ${maxFilament}g (1 roll = 10g)`}
                   >
-                    {totalFilament}g / {maxFilament}g
+                    {formatRolls(totalFilament)} / {formatRolls(maxFilament)} rolls
                   </span>
                 </div>
                 <div className="w-full h-2.5 rounded-full bg-slate-950 overflow-hidden border border-slate-700/70">
@@ -140,8 +142,9 @@ export function StorageModal() {
                       ? 'bg-sky-500 hover:bg-sky-400 text-slate-950 border-sky-300/80'
                       : 'bg-slate-900/80 text-slate-500 border-slate-700 cursor-not-allowed'
                   }`}
+                  title="Adds +5 rolls (+50g) shared storage capacity"
                 >
-                  <span>Upgrade Rack +50g</span>
+                  <span>Upgrade Rack +5 rolls</span>
                   <span className={canUpgradeRack ? 'text-sky-950' : 'text-rose-400'}>
                     ({rackCost}
                   </span>
@@ -184,10 +187,13 @@ export function StorageModal() {
                         >
                           {meta.label} Filament
                         </div>
-                        <div className="text-[11px] font-bold tabular-nums text-slate-300">
-                          {stock}g in stock
+                        <div
+                          className="text-[11px] font-bold tabular-nums text-slate-300"
+                          title={`${stock}g in stock (1 roll = 10g)`}
+                        >
+                          {formatRolls(stock)} rolls
                           <span className="text-slate-500 font-semibold ml-1.5">
-                            ({meta.sellGrams}g → {meta.sellCoins}c)
+                            (×{formatRolls(meta.sellGrams)} → {meta.sellCoins}c)
                           </span>
                         </div>
                       </div>
@@ -205,8 +211,9 @@ export function StorageModal() {
                               ? 'bg-purple-500 hover:bg-purple-400 text-white'
                               : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
                         }`}
+                        title={`Sell ${bundleQuote.grams > 0 ? bundleQuote.grams : meta.sellGrams}g ${meta.label}`}
                       >
-                        Sell {bundleQuote.grams > 0 ? bundleQuote.grams : meta.sellGrams}g (+
+                        Sell ×{formatRolls(bundleQuote.grams > 0 ? bundleQuote.grams : meta.sellGrams)} (+
                         {bundleQuote.grams > 0 ? bundleQuote.coins : meta.sellCoins}c)
                       </button>
                       {stock > meta.sellGrams && (
@@ -232,7 +239,7 @@ export function StorageModal() {
                 Quick-selling excess prints clears stock for Coins. <strong className="text-emerald-300">Customer Orders</strong> pay much more + Gems!
               </div>
 
-              <div className="grid grid-cols-3 gap-2.5">
+              <div className="grid grid-cols-3 gap-2">
                 {visiblePrints.map((order) => {
                   const count = finishedInventory[order.id] ?? 0;
                   const empty = count <= 0;
@@ -240,7 +247,7 @@ export function StorageModal() {
                   return (
                     <div
                       key={order.id}
-                      className={`rounded-xl p-2 border flex flex-col items-center gap-1.5 transition ${
+                      className={`rounded-xl p-1.5 border flex flex-col items-center gap-1.5 transition ${
                         empty
                           ? 'bg-slate-800/45 border-slate-800'
                           : isPetg
@@ -249,16 +256,17 @@ export function StorageModal() {
                       }`}
                     >
                       <div
-                        className={`relative w-full aspect-square rounded-lg border flex items-center justify-center ${
+                        className={`group relative w-full aspect-square p-1 rounded-lg border flex items-center justify-center overflow-hidden ${
                           isPetg
                             ? 'bg-purple-950/55 border-purple-500/35'
                             : 'bg-slate-900/85 border-slate-700/75'
-                        } ${empty ? 'opacity-55' : ''}`}
+                        } ${empty ? 'opacity-65' : ''}`}
                         title={`${order.name} (${order.material.toUpperCase()})`}
+                        aria-label={`${order.name}: ${count} in stock`}
                       >
-                        <ItemIcon itemId={order.id} size={38} />
+                        <ItemIcon itemId={order.id} />
                         <span
-                          className={`absolute bottom-1 right-1 px-1 py-0.5 rounded-md text-[9px] leading-none font-extrabold tabular-nums border ${
+                          className={`absolute bottom-1 right-1 px-1 py-0.5 rounded-md text-[9px] leading-none font-extrabold tabular-nums border z-20 ${
                             empty
                               ? 'bg-slate-950/85 text-slate-500 border-slate-800'
                               : isPetg
@@ -268,13 +276,12 @@ export function StorageModal() {
                         >
                           ×{count}
                         </span>
-                      </div>
-
-                      <div
-                        className="text-[11px] font-extrabold text-slate-200 truncate w-full text-center leading-tight"
-                        title={order.name}
-                      >
-                        {order.name}
+                        {/* Hover name popup directly on the card image */}
+                        <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute inset-0 rounded-[7px] bg-slate-950/88 backdrop-blur-[2px] flex items-center justify-center p-1 pb-4 text-center z-10">
+                          <span className="text-[10px] font-extrabold leading-tight text-white">
+                            {order.name}
+                          </span>
+                        </div>
                       </div>
 
                       <button

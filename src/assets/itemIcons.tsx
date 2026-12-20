@@ -3,20 +3,25 @@ import { PRINT_ORDER_MAP, type OrderId } from '../config/gameConfig';
 
 export interface ItemIconProps {
   itemId: OrderId;
-  size?: number;
+  /** Optional fixed pixel size. Omit (or pass `'full'`) to fluidly fill the parent container. */
+  size?: number | 'full';
   className?: string;
 }
 
 /**
  * Distinct, high-contrast geometric SVG definitions for every 3D printed item.
+ * Tight square viewBoxes ensure icons fill their frames evenly across all screen sizes.
  * Shared visually with Phaser pickup textures in `src/game/textures.ts`.
  */
-function renderGeometricSvg(itemId: OrderId, size: number, className: string) {
+function renderGeometricSvg(itemId: OrderId, size: number | 'full', className: string) {
+  const sizeProps = size === 'full' ? {} : { width: size, height: size };
+  const svgClass = size === 'full' ? `w-full h-full block shrink-0 ${className}` : `shrink-0 ${className}`;
+
   switch (itemId) {
     case 'cable_clip':
       // Arched U-clamp clip with cable notch (cyan/blue accent)
       return (
-        <svg viewBox="0 0 64 64" width={size} height={size} className={className} aria-hidden="true">
+        <svg viewBox="4 3 56 56" {...sizeProps} className={svgClass} aria-hidden="true">
           {/* Flat adhesive mounting base */}
           <polygon points="8,44 56,44 58,52 6,52" fill="#0369a1" />
           <polygon points="8,44 32,44 32,52 6,52" fill="#0284c7" />
@@ -51,7 +56,7 @@ function renderGeometricSvg(itemId: OrderId, size: number, className: string) {
     case 'mini_planter':
       // Low-poly geometric pot with tiny green sprout
       return (
-        <svg viewBox="0 0 64 64" width={size} height={size} className={className} aria-hidden="true">
+        <svg viewBox="6 5 52 52" {...sizeProps} className={svgClass} aria-hidden="true">
           {/* Sprout stem */}
           <path d="M32 30 L32 18" stroke="#16a34a" strokeWidth="3.5" strokeLinecap="round" />
           {/* Left bright green leaf */}
@@ -78,7 +83,7 @@ function renderGeometricSvg(itemId: OrderId, size: number, className: string) {
     case 'phone_stand':
       // Angled desktop phone cradle/stand (purple/indigo accent)
       return (
-        <svg viewBox="0 0 64 64" width={size} height={size} className={className} aria-hidden="true">
+        <svg viewBox="5 5 54 54" {...sizeProps} className={svgClass} aria-hidden="true">
           {/* Heavy flat desktop base */}
           <polygon points="10,48 54,48 56,55 8,55" fill="#3730a3" />
           <polygon points="10,48 34,48 34,55 8,55" fill="#4f46e5" />
@@ -102,7 +107,7 @@ function renderGeometricSvg(itemId: OrderId, size: number, className: string) {
     case 'car_phone_mount':
       // Vent-clip grip bracket with side arms (amber/orange accent)
       return (
-        <svg viewBox="0 0 64 64" width={size} height={size} className={className} aria-hidden="true">
+        <svg viewBox="5 7 54 54" {...sizeProps} className={svgClass} aria-hidden="true">
           {/* Rear vent clip prong */}
           <polygon points="25,44 39,44 42,56 22,56" fill="#334155" />
           <polygon points="25,44 32,44 32,56 22,56" fill="#475569" />
@@ -130,7 +135,7 @@ function renderGeometricSvg(itemId: OrderId, size: number, className: string) {
     case 'drone_frame':
       // Symmetrical quadcopter X-frame with 4 motor rings (rose/red accent)
       return (
-        <svg viewBox="0 0 64 64" width={size} height={size} className={className} aria-hidden="true">
+        <svg viewBox="2 2 60 60" {...sizeProps} className={svgClass} aria-hidden="true">
           {/* 4 symmetrical X-frame arms */}
           <line x1="14" y1="14" x2="50" y2="50" stroke="#475569" strokeWidth="6.5" strokeLinecap="round" />
           <line x1="50" y1="14" x2="14" y2="50" stroke="#334155" strokeWidth="6.5" strokeLinecap="round" />
@@ -161,24 +166,28 @@ function renderGeometricSvg(itemId: OrderId, size: number, className: string) {
  * Supports optional custom PNG overrides via `iconUrl` in `gameConfig.ts`
  * (e.g., `/icons/cable_clip.png`), automatically falling back to crisp inline SVGs.
  */
-export function ItemIcon({ itemId, size = 28, className = '' }: ItemIconProps) {
+export function ItemIcon({ itemId, size = 'full', className = '' }: ItemIconProps) {
   const [imgFailed, setImgFailed] = useState(false);
   const customUrl = PRINT_ORDER_MAP[itemId]?.iconUrl;
 
   if (customUrl && !imgFailed) {
+    const imgSizeProps = size === 'full' ? {} : { width: size, height: size };
+    const imgClass =
+      size === 'full'
+        ? `w-full h-full object-contain shrink-0 ${className}`
+        : `object-contain shrink-0 ${className}`;
     return (
       <img
         src={customUrl}
         alt={PRINT_ORDER_MAP[itemId]?.name ?? itemId}
-        width={size}
-        height={size}
+        {...imgSizeProps}
         onError={() => setImgFailed(true)}
-        className={`object-contain shrink-0 ${className}`}
+        className={imgClass}
       />
     );
   }
 
-  return renderGeometricSvg(itemId, size, `shrink-0 ${className}`);
+  return renderGeometricSvg(itemId, size, className);
 }
 
 /** Map each OrderId to its matching Phaser texture key for floating pickup bubbles */
