@@ -236,13 +236,15 @@ export class PrintFarmScene extends Phaser.Scene {
     const totalGridW = GRID_COLS * TILE_W;
     const totalGridH = GRID_ROWS * TILE_H;
 
-    // Balanced 16:9 landscape framing between Left Order Board, Right Inspector, Top & Bottom bars
-    const maxW = w * 0.50;
-    const maxH = h * 0.54;
-    this.gridScale = Math.min(maxW / totalGridW, maxH / (totalGridH + 125));
+    // On mobile/short landscape screens, Customer Orders collapses — give the garage more space!
+    const isCompactLandscape = w < 1024 || h <= 520;
+    const maxW = isCompactLandscape ? w * 0.80 : w * 0.50;
+    const maxH = isCompactLandscape ? h * 0.64 : h * 0.54;
+    const verticalHeadroom = isCompactLandscape ? 92 : 125;
+    this.gridScale = Math.min(maxW / totalGridW, maxH / (totalGridH + verticalHeadroom));
 
     const visualSpanH = (GRID_ROWS - 1) * (TILE_H * this.gridScale);
-    const desiredCenterY = h * 0.50;
+    const desiredCenterY = isCompactLandscape ? h * 0.50 : h * 0.50;
     this.originX = w * 0.5;
     this.originY = desiredCenterY - visualSpanH * 0.5;
   }

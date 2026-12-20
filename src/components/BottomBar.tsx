@@ -118,7 +118,7 @@ export function BottomBar() {
 
   return (
     <>
-      <footer className="pointer-events-none absolute bottom-0 inset-x-0 z-20 px-3 safe-bottom flex flex-col gap-2">
+      <footer className="hud-bottom pointer-events-none absolute bottom-0 inset-x-0 z-20 safe-bottom flex flex-col gap-1.5">
         {/* Move Mode Banner */}
         {movingEntity && (
           <div className="pointer-events-auto mx-auto flex items-center gap-3 px-4 py-2.5 rounded-2xl bg-sky-950/95 border border-sky-400/70 backdrop-blur-md shadow-2xl animate-fade-in">
@@ -161,13 +161,13 @@ export function BottomBar() {
 
         {/* Scalable Bottom Tray: Scrollable Raw Material Bags + Single Build Button */}
         {!movingEntity && (
-          <div className="pointer-events-auto mx-auto max-w-[min(560px,calc(100vw-24px))] flex items-stretch gap-2 bg-slate-900/92 backdrop-blur-md border border-slate-700/80 rounded-2xl p-2 shadow-2xl">
+          <div className="hud-bar-card pointer-events-auto mx-auto max-w-[min(560px,calc(100vw-24px))] flex items-stretch gap-2 bg-slate-900/92 backdrop-blur-md border border-slate-700/80 rounded-2xl p-2 shadow-2xl">
             {/* Horizontally Scrollable Raw Material Bag Tray */}
             <div className="flex-1 flex items-center gap-2 overflow-x-auto pr-2 border-r border-slate-700/80">
               <button
                 type="button"
                 onPointerDown={(e) => handleBagPointerDown('pla', e)}
-                className={`shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-xl border text-left transition select-none touch-none min-h-[50px] cursor-grab active:cursor-grabbing ${
+                className={`hud-bar-btn shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-xl border text-left transition select-none touch-none min-h-[50px] cursor-grab active:cursor-grabbing ${
                   draggingMaterial === 'pla'
                     ? 'bg-cyan-500/30 border-cyan-300 ring-2 ring-cyan-400/50 scale-95'
                     : 'bg-slate-800/95 hover:bg-slate-700/90 border-cyan-500/45'
@@ -188,7 +188,7 @@ export function BottomBar() {
                 <button
                   type="button"
                   onPointerDown={(e) => handleBagPointerDown('petg', e)}
-                  className={`shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-xl border text-left transition select-none touch-none min-h-[50px] cursor-grab active:cursor-grabbing ${
+                  className={`hud-bar-btn shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-xl border text-left transition select-none touch-none min-h-[50px] cursor-grab active:cursor-grabbing ${
                     draggingMaterial === 'petg'
                       ? 'bg-purple-500/30 border-purple-300 ring-2 ring-purple-400/50 scale-95'
                       : canAffordPetg
@@ -221,7 +221,7 @@ export function BottomBar() {
             <button
               type="button"
               onClick={() => (buildMode ? setBuildMode(null) : toggleBuildCatalog())}
-              className={`shrink-0 flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-extrabold transition active:scale-[0.97] min-h-[50px] whitespace-nowrap ${
+              className={`hud-bar-btn shrink-0 flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-extrabold transition active:scale-[0.97] min-h-[50px] whitespace-nowrap ${
                 buildMode
                   ? 'bg-emerald-500 text-slate-950 border-emerald-200 shadow-lg shadow-emerald-500/25'
                   : buildCatalogOpen
