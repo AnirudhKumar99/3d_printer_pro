@@ -1,20 +1,27 @@
 import { create } from 'zustand';
 import {
   AUTO_HOPPER_COST_GEMS,
+  CONTRACT_SKIP_COOLDOWN_MS,
+  CONTRACT_SLOT_COUNT,
+  CONTRACT_TEMPLATES,
   GRID_COLS,
   GRID_ROWS,
   MACHINES,
   MAX_MACHINE_LEVEL,
+  ORDER_IDS,
   PRINT_ORDER_MAP,
   SELL_FILAMENT_BUNDLE,
   STARTING_STATE,
   STORAGE_KEY,
   clampMachineLevel,
+  createEmptyInventory,
   getMaxFilament,
   getNextUpgradeCost,
   getOrderStatsForLevel,
   getRackUpgradeCost,
   getRecyclerLevelConfig,
+  type ContractRequirement,
+  type FinishedInventory,
   type MachineType,
   type OrderId,
 } from '../config/gameConfig';
@@ -25,8 +32,8 @@ export interface ActiveJob {
   startedAt: number;
   durationMs: number;
   rewardFilament?: number;
-  rewardCoins?: number;
-  rewardGems?: number;
+  /** Instant Quality Tip Coins awarded when collecting a finished print from an upgraded printer */
+  tipCoins?: number;
 }
 
 export interface MachineEntity {
@@ -38,6 +45,20 @@ export interface MachineEntity {
   autoHopper: boolean;
   job: ActiveJob | null;
 }
+
+export interface CustomerContract {
+  id: string;
+  templateId: string;
+  customer: string;
+  items: ContractRequirement[];
+  rewardCoins: number;
+  rewardGems: number;
+  createdAt: number;
+}
+
+export type ContractSlot =
+  | { kind: 'active'; contract: CustomerContract }
+  | { kind: 'cooldown'; readyAt: number; durationMs: number };
 
 export type GridCell = MachineEntity | null;
 
@@ -61,20 +82,28 @@ export interface PersistedGameState {
   filament: number;
   rackLevel: number;
   maxFilament: number;
+  finishedInventory: FinishedInventory;
+  activeContracts: ContractSlot[];
   grid: GridCell[][];
   nextMachineNum: number;
   savedAt: number;
 }
 
 export interface GameActions {
-  /** Select a machine type to enter build mode, or null to cancel */
   setBuildMode: (mode: MachineType | null) => void;
-  /** Open the right-hand inspector drawer for a machine */
   selectMachine: (row: number, col: number, tab?: InspectorTab) => void;
-  /** Change active tab inside the printer inspector drawer */
   setInspectorTab: (tab: InspectorTab) => void;
-  /** Close the inspector drawer */
   closeInspector: () => void;
+  /** Enter Move Mode for relocating an existing machine to any empty tile */
+  startMoveMode: (row: number, col: number) => void;
+  cancelMoveMode: () => void;
+  moveMachine: (toRow: number, toCol: number) => boolean;
+  /** Deliver a ready customer contract from finishedInventory */
+  deliverContract: (slotIndex: number) => boolean;
+  /** Skip an unwanted contract and put that slot on a 15s cooldown */
+  skipContract: (slotIndex: number) => boolean;
+  /** Spawn new contracts for any cooldown slots whose timer has elapsed */
+  processContractCooldowns: (now?: number) => boolean;
   /** Upgrade filament storage rack (+50g capacity) */
   upgradeStorageRack: () => boolean;
   /** Upgrade a placed machine to the next level (1..5) */
@@ -98,13 +127,14 @@ export interface GameActions {
     text?: string;
     color?: string;
   };
-  /** Advance all automated recyclers (collect when space exists & restart cycles) */
+  /** Advance all automated recyclers */
   processAutoHoppers: (now?: number) => boolean;
   /** Main tile tap handler used by the Phaser layer */
   handleTileTap: (row: number, col: number) => {
     action:
       | 'none'
       | 'placed'
+      | 'moved'
       | 'started_recycle'
       | 'collected'
       | 'storage_full'
@@ -113,11 +143,8 @@ export interface GameActions {
       | 'error';
     feedback?: { text: string; color: string };
   };
-  /** Consume/clear expired floating feedback items */
   consumeFeedback: (id: number) => void;
-  /** Save immediately to localStorage */
   saveGame: () => void;
-  /** Reset all progress back to Tier 1 starter garage */
   resetGame: () => void;
 }
 
@@ -127,9 +154,12 @@ export interface GameState {
   filament: number;
   rackLevel: number;
   maxFilament: number;
+  finishedInventory: FinishedInventory;
+  activeContracts: ContractSlot[];
   grid: GridCell[][];
   nextMachineNum: number;
   buildMode: MachineType | null;
+  movingMachineCoords: { row: number; col: number } | null;
   selectedMachineCoords: { row: number; col: number } | null;
   inspectorTab: InspectorTab;
   pendingFeedback: FloatingFeedback[];
@@ -139,6 +169,42 @@ export interface GameState {
 export type GameStore = GameState & GameActions;
 
 let feedbackSeq = 1;
+let contractSeq = 1;
+
+function pickContractTemplate(excludeIds: Set<string>): CustomerContract {
+  const pool = CONTRACT_TEMPLATES.filter((t) => !excludeIds.has(t.id));
+  const source = pool.length > 0 ? pool : CONTRACT_TEMPLATES;
+  const tpl = source[Math.floor(Math.random() * source.length)];
+  return {
+    id: `c_${Date.now()}_${contractSeq++}`,
+    templateId: tpl.id,
+    customer: tpl.customer,
+    items: tpl.items.map((i) => ({ ...i })),
+    rewardCoins: tpl.rewardCoins,
+    rewardGems: tpl.rewardGems,
+    createdAt: Date.now(),
+  };
+}
+
+function createInitialContracts(): ContractSlot[] {
+  // Seed the board with 3 distinct starter-friendly customer contracts
+  const starterIds = ['desk_setup', 'plant_mom', 'gadget_reviewer'];
+  return starterIds.map((tplId) => {
+    const tpl = CONTRACT_TEMPLATES.find((t) => t.id === tplId) ?? CONTRACT_TEMPLATES[0];
+    return {
+      kind: 'active',
+      contract: {
+        id: `c_${Date.now()}_${contractSeq++}`,
+        templateId: tpl.id,
+        customer: tpl.customer,
+        items: tpl.items.map((i) => ({ ...i })),
+        rewardCoins: tpl.rewardCoins,
+        rewardGems: tpl.rewardGems,
+        createdAt: Date.now(),
+      },
+    };
+  });
+}
 
 function createEmptyGrid(): GridCell[][] {
   return Array.from({ length: GRID_ROWS }, () =>
@@ -167,9 +233,12 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
     filament: STARTING_STATE.filament,
     rackLevel,
     maxFilament: getMaxFilament(rackLevel),
+    finishedInventory: createEmptyInventory(),
+    activeContracts: createInitialContracts(),
     grid,
     nextMachineNum,
     buildMode: null,
+    movingMachineCoords: null,
     selectedMachineCoords: null,
     inspectorTab: 'orders',
     lastSavedAt: Date.now(),
@@ -178,6 +247,99 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
 
 function isValidCoord(row: number, col: number): boolean {
   return row >= 0 && row < GRID_ROWS && col >= 0 && col < GRID_COLS;
+}
+
+function isOrderId(value: unknown): value is OrderId {
+  return typeof value === 'string' && ORDER_IDS.includes(value as OrderId);
+}
+
+function migrateInventory(raw: unknown): FinishedInventory {
+  const inv = createEmptyInventory();
+  if (!raw || typeof raw !== 'object') return inv;
+  const candidate = raw as Record<string, unknown>;
+  for (const id of ORDER_IDS) {
+    const val = candidate[id];
+    if (typeof val === 'number' && Number.isFinite(val)) {
+      inv[id] = Math.max(0, Math.floor(val));
+    }
+  }
+  return inv;
+}
+
+function migrateContracts(raw: unknown): ContractSlot[] {
+  if (!Array.isArray(raw) || raw.length !== CONTRACT_SLOT_COUNT) {
+    return createInitialContracts();
+  }
+  const result: ContractSlot[] = [];
+  const usedIds = new Set<string>();
+
+  for (const slot of raw) {
+    if (!slot || typeof slot !== 'object') {
+      result.push({ kind: 'active', contract: pickContractTemplate(usedIds) });
+      continue;
+    }
+    const candidate = slot as Partial<ContractSlot> & {
+      contract?: Partial<CustomerContract>;
+      readyAt?: number;
+      durationMs?: number;
+    };
+    if (
+      candidate.kind === 'cooldown' &&
+      typeof candidate.readyAt === 'number' &&
+      Number.isFinite(candidate.readyAt)
+    ) {
+      result.push({
+        kind: 'cooldown',
+        readyAt: candidate.readyAt,
+        durationMs:
+          typeof candidate.durationMs === 'number' && candidate.durationMs > 0
+            ? candidate.durationMs
+            : CONTRACT_SKIP_COOLDOWN_MS,
+      });
+      continue;
+    }
+    if (
+      candidate.kind === 'active' &&
+      candidate.contract &&
+      typeof candidate.contract.id === 'string' &&
+      typeof candidate.contract.customer === 'string' &&
+      Array.isArray(candidate.contract.items) &&
+      candidate.contract.items.length > 0 &&
+      typeof candidate.contract.rewardCoins === 'number' &&
+      typeof candidate.contract.rewardGems === 'number'
+    ) {
+      const validItems: ContractRequirement[] = [];
+      for (const it of candidate.contract.items) {
+        if (it && isOrderId(it.orderId) && typeof it.qty === 'number' && it.qty > 0) {
+          validItems.push({ orderId: it.orderId, qty: Math.floor(it.qty) });
+        }
+      }
+      if (validItems.length > 0) {
+        const tplId = typeof candidate.contract.templateId === 'string' ? candidate.contract.templateId : '';
+        usedIds.add(tplId);
+        result.push({
+          kind: 'active',
+          contract: {
+            id: candidate.contract.id,
+            templateId: tplId,
+            customer: candidate.contract.customer,
+            items: validItems,
+            rewardCoins: Math.max(0, Math.floor(candidate.contract.rewardCoins)),
+            rewardGems: Math.max(0, Math.floor(candidate.contract.rewardGems)),
+            createdAt:
+              typeof candidate.contract.createdAt === 'number'
+                ? candidate.contract.createdAt
+                : Date.now(),
+          },
+        });
+        continue;
+      }
+    }
+    const fresh = pickContractTemplate(usedIds);
+    usedIds.add(fresh.templateId);
+    result.push({ kind: 'active', contract: fresh });
+  }
+  return result;
 }
 
 function migrateGrid(rawGrid: unknown): GridCell[][] | null {
@@ -214,12 +376,11 @@ function migrateGrid(rawGrid: unknown): GridCell[][] | null {
         ) {
           safeJob = {
             kind: j.kind,
-            orderId: j.orderId,
+            orderId: isOrderId(j.orderId) ? j.orderId : j.kind === 'print' ? 'cable_clip' : undefined,
             startedAt: j.startedAt,
             durationMs: Math.max(500, j.durationMs),
             rewardFilament: typeof j.rewardFilament === 'number' ? j.rewardFilament : undefined,
-            rewardCoins: typeof j.rewardCoins === 'number' ? j.rewardCoins : undefined,
-            rewardGems: typeof j.rewardGems === 'number' ? j.rewardGems : undefined,
+            tipCoins: typeof j.tipCoins === 'number' ? j.tipCoins : undefined,
           };
         }
       }
@@ -229,7 +390,6 @@ function migrateGrid(rawGrid: unknown): GridCell[][] | null {
         type: candidate.type,
         row: r,
         col: c,
-        // Safe migration defaults for Sprint 1 saves
         level: clampMachineLevel(candidate.level),
         autoHopper: candidate.type === 'recycler' && Boolean(candidate.autoHopper),
         job: safeJob,
@@ -259,7 +419,6 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
     const migratedGrid = migrateGrid(parsed.grid);
     if (!migratedGrid) return createInitialState();
 
-    // Safe migration defaults for Sprint 1 saves missing rackLevel / maxFilament
     const rackLevel =
       typeof parsed.rackLevel === 'number' && Number.isFinite(parsed.rackLevel)
         ? Math.max(0, Math.floor(parsed.rackLevel))
@@ -276,9 +435,12 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       filament: Math.max(0, Math.floor(parsed.filament)),
       rackLevel,
       maxFilament,
+      finishedInventory: migrateInventory(parsed.finishedInventory),
+      activeContracts: migrateContracts(parsed.activeContracts),
       grid: migratedGrid,
       nextMachineNum: Math.max(1, Math.floor(parsed.nextMachineNum)),
       buildMode: null,
+      movingMachineCoords: null,
       selectedMachineCoords: null,
       inspectorTab: 'orders',
       lastSavedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
@@ -298,6 +460,8 @@ function writePersistedState(state: GameState): number {
       filament: state.filament,
       rackLevel: state.rackLevel,
       maxFilament: state.maxFilament,
+      finishedInventory: state.finishedInventory,
+      activeContracts: state.activeContracts,
       grid: state.grid,
       nextMachineNum: state.nextMachineNum,
       savedAt,
@@ -321,6 +485,10 @@ export function getJobProgress(job: ActiveJob, now = Date.now()): number {
 
 export function getJobRemainingMs(job: ActiveJob, now = Date.now()): number {
   return Math.max(0, job.startedAt + job.durationMs - now);
+}
+
+export function canDeliverContract(contract: CustomerContract, inventory: FinishedInventory): boolean {
+  return contract.items.every((req) => (inventory[req.orderId] ?? 0) >= req.qty);
 }
 
 export function formatDurationCompact(ms: number): string {
@@ -355,6 +523,16 @@ function queueFeedback(
   return [...current, item].slice(-24);
 }
 
+function getOtherActiveTemplateIds(contracts: ContractSlot[], excludeIndex: number): Set<string> {
+  const ids = new Set<string>();
+  contracts.forEach((slot, idx) => {
+    if (idx !== excludeIndex && slot.kind === 'active') {
+      ids.add(slot.contract.templateId);
+    }
+  });
+  return ids;
+}
+
 export const useGameStore = create<GameStore>((set, get) => {
   const initial = typeof window !== 'undefined' ? loadPersistedState() : createInitialState();
 
@@ -369,6 +547,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         }
         return {
           buildMode: state.buildMode === mode ? null : mode,
+          movingMachineCoords: null,
           selectedMachineCoords: null,
         };
       });
@@ -384,6 +563,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         selectedMachineCoords: { row, col },
         inspectorTab: cell.type === 'recycler' ? 'upgrade' : defaultTab,
         buildMode: null,
+        movingMachineCoords: null,
       });
     },
 
@@ -393,6 +573,160 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     closeInspector: () => {
       set({ selectedMachineCoords: null });
+    },
+
+    startMoveMode: (row, col) => {
+      if (!isValidCoord(row, col)) return;
+      if (!get().grid[row][col]) return;
+      set({
+        movingMachineCoords: { row, col },
+        selectedMachineCoords: null,
+        buildMode: null,
+      });
+    },
+
+    cancelMoveMode: () => {
+      set({ movingMachineCoords: null });
+    },
+
+    moveMachine: (toRow, toCol) => {
+      const state = get();
+      const from = state.movingMachineCoords;
+      if (!from || !isValidCoord(toRow, toCol)) return false;
+      if (state.grid[toRow][toCol] !== null) return false;
+      const entity = state.grid[from.row][from.col];
+      if (!entity) {
+        set({ movingMachineCoords: null });
+        return false;
+      }
+
+      const nextGrid = cloneGrid(state.grid);
+      nextGrid[from.row][from.col] = null;
+      // Preserve 100% of machine state (id, type, level, autoHopper, active/ready job)
+      nextGrid[toRow][toCol] = {
+        ...entity,
+        row: toRow,
+        col: toCol,
+      };
+      const pendingFeedback = queueFeedback(
+        state.pendingFeedback,
+        toRow,
+        toCol,
+        'Moved!',
+        '#67e8f9',
+      );
+      const updated: GameState = {
+        ...state,
+        grid: nextGrid,
+        movingMachineCoords: null,
+        pendingFeedback,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        grid: nextGrid,
+        movingMachineCoords: null,
+        pendingFeedback,
+        lastSavedAt: savedAt,
+      });
+      return true;
+    },
+
+    deliverContract: (slotIndex) => {
+      const state = get();
+      const slot = state.activeContracts[slotIndex];
+      if (!slot || slot.kind !== 'active') return false;
+      const contract = slot.contract;
+      if (!canDeliverContract(contract, state.finishedInventory)) return false;
+
+      const nextInventory: FinishedInventory = { ...state.finishedInventory };
+      for (const req of contract.items) {
+        nextInventory[req.orderId] = Math.max(0, nextInventory[req.orderId] - req.qty);
+      }
+
+      const nextCoins = state.coins + contract.rewardCoins;
+      const nextGems = state.gems + contract.rewardGems;
+      const exclude = getOtherActiveTemplateIds(state.activeContracts, slotIndex);
+      exclude.add(contract.templateId);
+      const nextContracts = state.activeContracts.map((s, idx) =>
+        idx === slotIndex
+          ? ({ kind: 'active', contract: pickContractTemplate(exclude) } as ContractSlot)
+          : s,
+      );
+
+      const updated: GameState = {
+        ...state,
+        coins: nextCoins,
+        gems: nextGems,
+        finishedInventory: nextInventory,
+        activeContracts: nextContracts,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        coins: nextCoins,
+        gems: nextGems,
+        finishedInventory: nextInventory,
+        activeContracts: nextContracts,
+        lastSavedAt: savedAt,
+      });
+      return true;
+    },
+
+    skipContract: (slotIndex) => {
+      const state = get();
+      const slot = state.activeContracts[slotIndex];
+      if (!slot || slot.kind !== 'active') return false;
+
+      const readyAt = Date.now() + CONTRACT_SKIP_COOLDOWN_MS;
+      const nextContracts = state.activeContracts.map((s, idx) =>
+        idx === slotIndex
+          ? ({
+              kind: 'cooldown',
+              readyAt,
+              durationMs: CONTRACT_SKIP_COOLDOWN_MS,
+            } as ContractSlot)
+          : s,
+      );
+      const updated: GameState = {
+        ...state,
+        activeContracts: nextContracts,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        activeContracts: nextContracts,
+        lastSavedAt: savedAt,
+      });
+      return true;
+    },
+
+    processContractCooldowns: (now = Date.now()) => {
+      const state = get();
+      let changed = false;
+      const exclude = new Set<string>();
+      for (const s of state.activeContracts) {
+        if (s.kind === 'active') exclude.add(s.contract.templateId);
+      }
+
+      const nextContracts = state.activeContracts.map((slot) => {
+        if (slot.kind === 'cooldown' && now >= slot.readyAt) {
+          changed = true;
+          const fresh = pickContractTemplate(exclude);
+          exclude.add(fresh.templateId);
+          return { kind: 'active', contract: fresh } as ContractSlot;
+        }
+        return slot;
+      });
+
+      if (!changed) return false;
+      const updated: GameState = {
+        ...state,
+        activeContracts: nextContracts,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        activeContracts: nextContracts,
+        lastSavedAt: savedAt,
+      });
+      return true;
     },
 
     upgradeStorageRack: () => {
@@ -417,7 +751,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         maxFilament: nextMaxFilament,
         lastSavedAt: savedAt,
       });
-      // Immediately wake any auto-hopper paused on full storage
       get().processAutoHoppers();
       return true;
     },
@@ -494,7 +827,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         pendingFeedback,
         lastSavedAt: savedAt,
       });
-      // Kick off immediately if idle/ready and storage has space
       get().processAutoHoppers();
       return true;
     },
@@ -625,8 +957,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           orderId: order.id,
           startedAt: Date.now(),
           durationMs: scaled.durationMs,
-          rewardCoins: scaled.rewardCoins,
-          rewardGems: scaled.rewardGems,
+          tipCoins: scaled.tipCoins,
         },
       };
       const nextFilament = state.filament - order.filamentCost;
@@ -652,7 +983,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         pendingFeedback,
         lastSavedAt: savedAt,
       });
-      // Immediately wake any auto-hopper paused on full storage
       get().processAutoHoppers();
       return true;
     },
@@ -667,8 +997,8 @@ export const useGameStore = create<GameStore>((set, get) => {
 
       const job = cell.job;
       let nextCoins = state.coins;
-      let nextGems = state.gems;
       let nextFilament = state.filament;
+      let nextInventory = state.finishedInventory;
       let feedback: { text: string; color: string };
 
       if (job.kind === 'recycle') {
@@ -692,14 +1022,26 @@ export const useGameStore = create<GameStore>((set, get) => {
           color: actualGain < rawGain ? '#fbbf24' : '#38bdf8',
         };
       } else {
-        const coinGain = job.rewardCoins ?? 0;
-        const gemGain = job.rewardGems ?? 0;
-        nextCoins += coinGain;
-        nextGems += gemGain;
-        feedback = {
-          text: gemGain > 0 ? `+${coinGain}c  +${gemGain}◆` : `+${coinGain} Coins`,
-          color: '#fbbf24',
+        // Printer completes into Finished Goods Inventory (+ optional Quality Tip coins on Lv.2+)
+        const orderId: OrderId = job.orderId && isOrderId(job.orderId) ? job.orderId : 'cable_clip';
+        const orderCfg = PRINT_ORDER_MAP[orderId];
+        nextInventory = {
+          ...state.finishedInventory,
+          [orderId]: (state.finishedInventory[orderId] ?? 0) + 1,
         };
+        const tipCoins = job.tipCoins ?? 0;
+        if (tipCoins > 0) {
+          nextCoins += tipCoins;
+          feedback = {
+            text: `+1 ${orderCfg.name} (+${tipCoins}c Tip)`,
+            color: '#fbbf24',
+          };
+        } else {
+          feedback = {
+            text: `+1 ${orderCfg.name}`,
+            color: orderCfg.accentColor,
+          };
+        }
       }
 
       const nextGrid = cloneGrid(state.grid);
@@ -714,16 +1056,16 @@ export const useGameStore = create<GameStore>((set, get) => {
       const updated: GameState = {
         ...state,
         coins: nextCoins,
-        gems: nextGems,
         filament: nextFilament,
+        finishedInventory: nextInventory,
         grid: nextGrid,
         pendingFeedback,
       };
       const savedAt = writePersistedState(updated);
       set({
         coins: nextCoins,
-        gems: nextGems,
         filament: nextFilament,
+        finishedInventory: nextInventory,
         grid: nextGrid,
         pendingFeedback,
         lastSavedAt: savedAt,
@@ -746,17 +1088,14 @@ export const useGameStore = create<GameStore>((set, get) => {
           const status = getMachineStatus(cell, now);
           if (status === 'ready' && cell.job) {
             const spaceLeft = state.maxFilament - nextFilament;
-            if (spaceLeft <= 0) {
-              // Storage full: pause cleanly at 100% until space frees up
-              continue;
-            }
+            if (spaceLeft <= 0) continue;
+
             const rawGain = cell.job.rewardFilament ?? getRecyclerLevelConfig(cell.level).yieldFilament;
             const actualGain = Math.min(rawGain, spaceLeft);
             nextFilament += actualGain;
 
             if (!nextGrid) nextGrid = cloneGrid(state.grid);
             const lvlCfg = getRecyclerLevelConfig(cell.level);
-            // If storage still has room after collecting, immediately start the next cycle
             const nextJob: ActiveJob | null =
               nextFilament < state.maxFilament
                 ? {
@@ -817,6 +1156,20 @@ export const useGameStore = create<GameStore>((set, get) => {
       const state = get();
       if (!isValidCoord(row, col)) return { action: 'none' };
 
+      // Move Mode takes priority over normal interactions
+      if (state.movingMachineCoords) {
+        const from = state.movingMachineCoords;
+        if (from.row === row && from.col === col) {
+          get().cancelMoveMode();
+          return { action: 'none' };
+        }
+        if (state.grid[row][col] === null) {
+          const ok = get().moveMachine(row, col);
+          return ok ? { action: 'moved' } : { action: 'error' };
+        }
+        return { action: 'error' };
+      }
+
       if (state.buildMode) {
         if (state.grid[row][col] === null) {
           const ok = get().placeMachine(row, col);
@@ -845,7 +1198,6 @@ export const useGameStore = create<GameStore>((set, get) => {
           };
         }
         if (res.status === 'collected') {
-          // If it's an auto-hopper recycler, let it restart immediately on collect too
           if (cell.type === 'recycler' && cell.autoHopper) {
             get().processAutoHoppers();
           }
@@ -857,7 +1209,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
 
       if (status === 'working') {
-        get().selectMachine(row, col, cell.type === 'printer' ? 'upgrade' : 'upgrade');
+        get().selectMachine(row, col, 'upgrade');
         return { action: 'busy' };
       }
 

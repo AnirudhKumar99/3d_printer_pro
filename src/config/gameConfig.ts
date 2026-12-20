@@ -2,6 +2,8 @@ export type MachineType = 'recycler' | 'printer';
 
 export type OrderId = 'cable_clip' | 'mini_planter' | 'phone_stand';
 
+export type FinishedInventory = Record<OrderId, number>;
+
 export interface RecyclerLevelConfig {
   level: number;
   yieldFilament: number;
@@ -12,6 +14,7 @@ export interface RecyclerLevelConfig {
 export interface PrinterLevelConfig {
   level: number;
   durationMultiplier: number;
+  /** Coin quality tip multiplier above 1.0 (e.g., 1.2 => +20% instant tip on print finish) */
   coinMultiplier: number;
   upgradeCostCoins: number;
 }
@@ -22,7 +25,6 @@ export interface MachineConfig {
   shortLabel: string;
   costCoins: number;
   accentColor: string;
-  /** Default Lv.1 fixed cycle for machines like the recycler */
   cycleDurationMs?: number;
   yieldFilament?: number;
 }
@@ -30,12 +32,26 @@ export interface MachineConfig {
 export interface PrintOrderConfig {
   id: OrderId;
   name: string;
+  shortName: string;
   filamentCost: number;
   durationMs: number;
   rewardCoins: number;
   rewardGems: number;
   accentColor: string;
   tagline: string;
+}
+
+export interface ContractRequirement {
+  orderId: OrderId;
+  qty: number;
+}
+
+export interface ContractTemplate {
+  id: string;
+  customer: string;
+  items: ContractRequirement[];
+  rewardCoins: number;
+  rewardGems: number;
 }
 
 export const GRID_ROWS = 5;
@@ -49,6 +65,9 @@ export const AUTO_HOPPER_TICK_MS = 250;
 
 export const MAX_MACHINE_LEVEL = 5;
 export const AUTO_HOPPER_COST_GEMS = 5;
+
+export const CONTRACT_SLOT_COUNT = 3;
+export const CONTRACT_SKIP_COOLDOWN_MS = 15_000;
 
 export const STORAGE_RACK_CONFIG = {
   baseMaxFilament: 100,
@@ -112,6 +131,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
   {
     id: 'cable_clip',
     name: 'Cable Clip',
+    shortName: 'Clips',
     filamentCost: 20,
     durationMs: 20_000,
     rewardCoins: 35,
@@ -122,6 +142,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
   {
     id: 'mini_planter',
     name: 'Mini Planter',
+    shortName: 'Planters',
     filamentCost: 40,
     durationMs: 45_000,
     rewardCoins: 80,
@@ -132,6 +153,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
   {
     id: 'phone_stand',
     name: 'Phone Stand',
+    shortName: 'Stands',
     filamentCost: 60,
     durationMs: 90_000,
     rewardCoins: 175,
@@ -148,6 +170,91 @@ export const PRINT_ORDER_MAP: Record<OrderId, PrintOrderConfig> = PRINT_ORDERS.r
   },
   {} as Record<OrderId, PrintOrderConfig>,
 );
+
+/**
+ * Customer order contract templates. Rewards are tuned well above raw filament
+ * sell value (0.75c/g) plus Gems to make fulfilling print contracts the core engine.
+ */
+export const CONTRACT_TEMPLATES: ContractTemplate[] = [
+  {
+    id: 'desk_setup',
+    customer: 'Desk Setup Enthusiast',
+    items: [{ orderId: 'cable_clip', qty: 2 }],
+    rewardCoins: 95,
+    rewardGems: 2,
+  },
+  {
+    id: 'plant_mom',
+    customer: 'Plant Mom',
+    items: [{ orderId: 'mini_planter', qty: 1 }],
+    rewardCoins: 110,
+    rewardGems: 3,
+  },
+  {
+    id: 'gadget_reviewer',
+    customer: 'Gadget Reviewer',
+    items: [{ orderId: 'phone_stand', qty: 1 }],
+    rewardCoins: 205,
+    rewardGems: 6,
+  },
+  {
+    id: 'indie_maker',
+    customer: 'Indie Maker',
+    items: [
+      { orderId: 'cable_clip', qty: 1 },
+      { orderId: 'mini_planter', qty: 1 },
+    ],
+    rewardCoins: 155,
+    rewardGems: 4,
+  },
+  {
+    id: 'office_manager',
+    customer: 'Office Manager',
+    items: [{ orderId: 'cable_clip', qty: 3 }],
+    rewardCoins: 145,
+    rewardGems: 3,
+  },
+  {
+    id: 'cozy_apartment',
+    customer: 'Cozy Apartment',
+    items: [
+      { orderId: 'mini_planter', qty: 1 },
+      { orderId: 'phone_stand', qty: 1 },
+    ],
+    rewardCoins: 300,
+    rewardGems: 9,
+  },
+  {
+    id: 'streamer_studio',
+    customer: 'Streamer Studio',
+    items: [
+      { orderId: 'cable_clip', qty: 2 },
+      { orderId: 'phone_stand', qty: 1 },
+    ],
+    rewardCoins: 290,
+    rewardGems: 8,
+  },
+  {
+    id: 'gift_shop',
+    customer: 'Gift Shop Buyer',
+    items: [
+      { orderId: 'mini_planter', qty: 2 },
+      { orderId: 'cable_clip', qty: 1 },
+    ],
+    rewardCoins: 255,
+    rewardGems: 7,
+  },
+];
+
+export const ORDER_IDS: OrderId[] = ['cable_clip', 'mini_planter', 'phone_stand'];
+
+export function createEmptyInventory(): FinishedInventory {
+  return {
+    cable_clip: 0,
+    mini_planter: 0,
+    phone_stand: 0,
+  };
+}
 
 export function clampMachineLevel(level: number | undefined): number {
   if (typeof level !== 'number' || Number.isNaN(level)) return 1;
@@ -175,14 +282,16 @@ export function getNextUpgradeCost(type: MachineType, currentLevel: number): num
 
 export function getOrderStatsForLevel(order: PrintOrderConfig, printerLevel: number): {
   durationMs: number;
-  rewardCoins: number;
-  rewardGems: number;
+  tipCoins: number;
+  tipPercent: number;
 } {
   const cfg = getPrinterLevelConfig(printerLevel);
+  const tipPercent = Math.round((cfg.coinMultiplier - 1) * 100);
+  const tipCoins = tipPercent > 0 ? Math.max(1, Math.round(order.rewardCoins * (cfg.coinMultiplier - 1))) : 0;
   return {
     durationMs: Math.max(1000, Math.round(order.durationMs * cfg.durationMultiplier)),
-    rewardCoins: Math.max(1, Math.round(order.rewardCoins * cfg.coinMultiplier)),
-    rewardGems: order.rewardGems,
+    tipCoins,
+    tipPercent,
   };
 }
 

@@ -20,8 +20,9 @@ Guide for AI coding agents and contributors working in this repository.
   - `src/game/PrintFarmScene.ts` — Phaser 3 isometric rendering layer, depth sorting, input hit detection, hum/bob tweens, level badges, auto-hopper beacons, floating feedback pops, and particle bursts.
   - `src/game/PhaserGame.tsx` — React wrapper mounting/resizing/destroying the Phaser instance cleanly (including `StrictMode` teardown).
   - `src/components/TopHud.tsx` — Single-row resource bar (`Coins`, `Gems`, `Filament / Max`, `Rack +50g`, `Sell 20g`, `Reset`).
-  - `src/components/BottomBar.tsx` — Compact centered build bar (`Build Recycler`, `Build Printer`, Cancel state).
-  - `src/components/InspectorDrawer.tsx` — Right-hand slide-over inspector drawer for Recyclers (stats, Upgrade, Unlock Auto-Hopper) and 3D Printers (`Print Orders` & `Upgrade` tabs).
+  - `src/components/OrderBoard.tsx` — Left-hand Customer Order Board with finished goods Stock Strip, 3 active contracts (`Deliver` / `Skip`), and 15s timestamped cooldown slots.
+  - `src/components/BottomBar.tsx` — Compact centered build bar (`Build Recycler`, `Build Printer`, Cancel state, and Move Mode banner).
+  - `src/components/InspectorDrawer.tsx` — Right-hand slide-over inspector drawer for Recyclers (stats, Upgrade, Unlock Auto-Hopper, Move) and 3D Printers (`Print Orders` & `Upgrade` tabs, Move).
   - `src/components/Icons.tsx` — Inline low-poly SVG icons matching the Phaser sprites.
   - `src/assets/sprites/` & `scripts/generate_sprites.py` — Stored standalone SVG/PNG copies of all low-poly sprites and a visual sprite sheet preview.
 
@@ -37,5 +38,5 @@ Guide for AI coding agents and contributors working in this repository.
 ## 5. Roadmap Status
 - **Sprint 1 — MVP (Completed):** 5×5 isometric garage grid, procedural low-poly sprites (runtime + stored SVG/PNG), Recyclers, Basic 3D Printers, 3 print orders, Build Mode, Quick Sell, `localStorage` auto-save, 16:9 landscape layout.
 - **Sprint 2 — Upgrades, Auto-Hopper, Storage Cap & Side-Drawer (Completed):** Right-hand slide-over inspector drawer, `maxFilament` storage cap + `Rack +50g` upgrades, Levels 1–5 Recycler & Printer upgrades with canvas `Lv.X` badges, 5-Gem Recycler Auto-Hopper automation, and safe `localStorage` migration.
-- **Sprint 3 — Left-Side Customer Order Board (Upcoming):** Timed/rotating customer contracts, streak bonuses, and demand multipliers in a left-hand panel.
+- **Sprint 3 — Finished Goods Inventory, Order Board & Move Mode (Completed):** `finishedInventory` tracking, printer collection into stock (+ instant Quality Coin Tip for Lv.2+ printers), left-hand Customer Order Board with Stock Strip & 3 rotating contracts (Deliver / 15s timestamped Skip cooldown), Move Mode machine relocation preserving full state/timers, and safe `localStorage` migration.
 - **Sprint 4 — PETG Tier, Spaghetti Failures & Garage Expansion (Upcoming):** Multi-material tiering, random print failures/scrap recycling, richer print animations, and expandable floor grids.

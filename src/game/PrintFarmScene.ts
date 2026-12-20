@@ -63,7 +63,7 @@ export class PrintFarmScene extends Phaser.Scene {
   private spawnedFeedbackIds = new Set<number>();
   private unsubscribeStore: (() => void) | null = null;
   private isDestroyed = false;
-  private lastBuildMode: MachineType | null = null;
+  private lastBuildMode: MachineType | 'move' | null = null;
   private hoveredTile: { row: number; col: number } | null = null;
 
   constructor() {
@@ -151,8 +151,8 @@ export class PrintFarmScene extends Phaser.Scene {
     const totalGridW = GRID_COLS * TILE_W;
     const totalGridH = GRID_ROWS * TILE_H;
 
-    // Zoomed-out 16:9 landscape fit with room for HUD, bottom bar, and right inspector drawer
-    const maxW = w * 0.58;
+    // Zoomed-out 16:9 landscape fit with room for Left Order Board, Right Inspector, Top & Bottom bars
+    const maxW = w * 0.50;
     const maxH = h * 0.54;
     this.gridScale = Math.min(maxW / totalGridW, maxH / (totalGridH + 125));
 
@@ -327,13 +327,18 @@ export class PrintFarmScene extends Phaser.Scene {
 
   private drawSelectionHighlight(): void {
     this.selectionDiamond.clear();
-    const sel = useGameStore.getState().selectedMachineCoords;
+    const state = useGameStore.getState();
+    const sel = state.movingMachineCoords ?? state.selectedMachineCoords;
     if (!sel) return;
     const pos = this.isoToScreen(sel.row, sel.col);
     const hw = TILE_W * 0.49 * this.gridScale;
     const hh = TILE_H * 0.49 * this.gridScale;
-    const entity = useGameStore.getState().grid[sel.row][sel.col];
-    const color = entity?.type === 'recycler' ? 0x2dd4bf : 0xfb923c;
+    const entity = state.grid[sel.row]?.[sel.col];
+    const color = state.movingMachineCoords
+      ? 0x38bdf8
+      : entity?.type === 'recycler'
+        ? 0x2dd4bf
+        : 0xfb923c;
 
     this.selectionDiamond.fillStyle(color, 0.2);
     this.selectionDiamond.beginPath();
@@ -355,13 +360,14 @@ export class PrintFarmScene extends Phaser.Scene {
     const state = useGameStore.getState();
     const cell = state.grid[row][col];
 
-    if (!state.buildMode && !cell) return;
-    if (state.buildMode && cell) return;
+    const showEmptyTargets = state.buildMode !== null || state.movingMachineCoords !== null;
+    if (!showEmptyTargets && !cell) return;
+    if (showEmptyTargets && cell) return;
 
     const pos = this.isoToScreen(row, col);
     const hw = TILE_W * 0.48 * this.gridScale;
     const hh = TILE_H * 0.48 * this.gridScale;
-    const color = state.buildMode ? 0xecfdf5 : 0x38bdf8;
+    const color = state.movingMachineCoords ? 0xbae6fd : state.buildMode ? 0xecfdf5 : 0x38bdf8;
 
     this.hoverDiamond.lineStyle(2, color, 0.85);
     this.hoverDiamond.beginPath();
@@ -386,6 +392,8 @@ export class PrintFarmScene extends Phaser.Scene {
       this.popMachineBounce(cell.id);
     } else if (result.action === 'placed' && cell) {
       this.spawnBurst(row, col, 0x34d399);
+    } else if (result.action === 'moved' && cell) {
+      this.spawnBurst(row, col, 0x38bdf8);
     } else if (result.action === 'selected_machine' && cell) {
       this.popMachineBounce(cell.id);
     } else if (result.action === 'busy' && cell) {
@@ -397,22 +405,31 @@ export class PrintFarmScene extends Phaser.Scene {
     if (this.isDestroyed || !this.sys || !this.add) return;
     const state = useGameStore.getState();
 
-    // Update build-mode highlights
-    const showBuild = state.buildMode !== null;
+    // Update build-mode / move-mode empty tile highlights
+    const isMoveMode = state.movingMachineCoords !== null;
+    const showHighlights = state.buildMode !== null || isMoveMode;
     for (let r = 0; r < GRID_ROWS; r++) {
       for (let c = 0; c < GRID_COLS; c++) {
         const hl = this.highlightTiles[r][c];
-        hl.setVisible(showBuild && state.grid[r][c] === null);
+        hl.setVisible(showHighlights && state.grid[r][c] === null);
+        if (isMoveMode) {
+          hl.setTint(0x38bdf8);
+        } else {
+          hl.clearTint();
+        }
       }
     }
-    if (this.lastBuildMode !== state.buildMode) {
-      this.lastBuildMode = state.buildMode;
+    const modeKey: MachineType | 'move' | null = state.movingMachineCoords
+      ? 'move'
+      : state.buildMode;
+    if (this.lastBuildMode !== modeKey) {
+      this.lastBuildMode = modeKey;
       this.drawHoverHighlight();
     }
 
     this.drawSelectionHighlight();
 
-    // Reconcile machine sprites
+    // Reconcile machine sprites (including relocated row/col updates!)
     const activeIds = new Set<string>();
     const now = Date.now();
     for (let r = 0; r < GRID_ROWS; r++) {
@@ -424,6 +441,10 @@ export class PrintFarmScene extends Phaser.Scene {
         if (!visual) {
           visual = this.createMachineVisual(entity);
           this.machineVisuals.set(entity.id, visual);
+        } else if (visual.row !== entity.row || visual.col !== entity.col) {
+          visual.row = entity.row;
+          visual.col = entity.col;
+          this.positionMachineVisual(visual, true);
         }
         this.applyMachineState(visual, entity, now, state.filament >= state.maxFilament);
       }
@@ -473,7 +494,8 @@ export class PrintFarmScene extends Phaser.Scene {
       event: Phaser.Types.Input.EventData,
     ) => {
       event.stopPropagation();
-      this.onTilePressed(entity.row, entity.col);
+      const current = this.machineVisuals.get(entity.id);
+      if (current) this.onTilePressed(current.row, current.col);
     });
 
     const statusDot = this.add.graphics();
@@ -544,7 +566,8 @@ export class PrintFarmScene extends Phaser.Scene {
       event: Phaser.Types.Input.EventData,
     ) => {
       event.stopPropagation();
-      this.onTilePressed(entity.row, entity.col);
+      const current = this.machineVisuals.get(entity.id);
+      if (current) this.onTilePressed(current.row, current.col);
     });
 
     const fullTag = this.add.text(0, 0, 'FULL', {
@@ -652,12 +675,28 @@ export class PrintFarmScene extends Phaser.Scene {
     }
   }
 
+  private updateVisualDepths(v: MachineVisual): void {
+    const d = v.row + v.col;
+    v.sprite.setDepth(d);
+    v.autoRing.setDepth(104 + d);
+    v.autoBeacon.setDepth(105 + d);
+    v.levelBadgeBg.setDepth(106 + d);
+    v.levelBadgeText.setDepth(107 + d);
+    v.barBg.setDepth(110 + d);
+    v.barFill.setDepth(111 + d);
+    v.barText.setDepth(112 + d);
+    v.statusDot.setDepth(115 + d);
+    v.pickupGlow.setDepth(119 + d);
+    v.pickup.setDepth(120 + d);
+    v.fullTag.setDepth(122 + d);
+  }
+
   private positionMachineVisual(visual: MachineVisual, animateDropIn: boolean): void {
     const pos = this.isoToScreen(visual.row, visual.col);
     const baseScale = this.gridScale / TEX_SCALE;
     visual.baseScale = baseScale;
 
-    visual.sprite.setDepth(visual.row + visual.col);
+    this.updateVisualDepths(visual);
     visual.sprite.setPosition(pos.x, pos.y);
     visual.sprite.setScale(baseScale);
 
@@ -681,6 +720,19 @@ export class PrintFarmScene extends Phaser.Scene {
     visual.pickupGlow.setPosition(pos.x, pickupY);
     visual.pickupGlow.setSize(46 * this.gridScale, 46 * this.gridScale);
     visual.fullTag.setPosition(pos.x, pickupY - 22 * this.gridScale);
+
+    // Re-anchor bobbing tween when a ready machine is moved or resized
+    if (visual.bobTween) {
+      visual.bobTween.stop();
+      visual.bobTween = this.tweens.add({
+        targets: [visual.pickup, visual.pickupGlow],
+        y: pickupY - 10 * this.gridScale,
+        duration: 620,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+    }
 
     visual.statusDot.clear();
     const dotColor = visual.type === 'recycler' ? 0x2dd4bf : 0xfb923c;

@@ -16,6 +16,19 @@ import {
 } from '../store/gameStore';
 import { CoinIcon, GemIcon, PrinterIcon, RecyclerIcon, SpoolIcon } from './Icons';
 
+function MoveIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <polyline points="5 9 2 12 5 15" />
+      <polyline points="9 5 12 2 15 5" />
+      <polyline points="15 19 12 22 9 19" />
+      <polyline points="19 9 22 12 19 15" />
+      <line x1="2" y1="12" x2="22" y2="12" />
+      <line x1="12" y1="2" x2="12" y2="22" />
+    </svg>
+  );
+}
+
 export function InspectorDrawer() {
   const selectedCoords = useGameStore((s) => s.selectedMachineCoords);
   const grid = useGameStore((s) => s.grid);
@@ -26,6 +39,7 @@ export function InspectorDrawer() {
   const inspectorTab = useGameStore((s) => s.inspectorTab);
   const setInspectorTab = useGameStore((s) => s.setInspectorTab);
   const closeInspector = useGameStore((s) => s.closeInspector);
+  const startMoveMode = useGameStore((s) => s.startMoveMode);
   const startPrintOrder = useGameStore((s) => s.startPrintOrder);
   const upgradeMachine = useGameStore((s) => s.upgradeMachine);
   const unlockAutoHopper = useGameStore((s) => s.unlockAutoHopper);
@@ -54,37 +68,49 @@ export function InspectorDrawer() {
 
   return (
     <aside
-      className="pointer-events-auto absolute top-[58px] right-3 bottom-[88px] z-30 w-[min(324px,92vw)] bg-slate-900/96 backdrop-blur-lg border border-slate-700/90 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-drawer-in"
+      className="pointer-events-auto absolute top-[58px] right-3 bottom-[88px] z-30 w-[clamp(236px,26vw,310px)] bg-slate-900/96 backdrop-blur-lg border border-slate-700/90 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-drawer-in"
       aria-label="Machine Inspector"
     >
-      {/* Header */}
-      <div className="px-4 pt-4 pb-3 border-b border-slate-800 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          {isRecycler ? (
-            <RecyclerIcon className="w-8 h-8 shrink-0" />
-          ) : (
-            <PrinterIcon className="w-8 h-8 shrink-0" />
-          )}
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h2 className="text-sm font-extrabold text-slate-100 truncate">
-                {isRecycler ? 'Filament Recycler' : 'Basic 3D Printer'}
-              </h2>
-              <span
-                className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${
-                  isMaxLevel
-                    ? 'bg-amber-400 text-slate-950'
-                    : isRecycler
-                      ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
-                      : 'bg-orange-500/20 text-orange-300 border border-orange-500/40'
-                }`}
-              >
-                Lv.{machine.level}
-              </span>
-            </div>
-            <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5">
-              <span>Tile ({machine.row}, {machine.col})</span>
-              <span>•</span>
+      {/* Header (2 crisp rows so titles & coordinates never truncate) */}
+      <div className="px-3.5 pt-3 pb-2.5 border-b border-slate-800 flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {isRecycler ? (
+              <RecyclerIcon className="w-6 h-6 shrink-0" />
+            ) : (
+              <PrinterIcon className="w-6 h-6 shrink-0" />
+            )}
+            <h2 className="text-xs font-extrabold text-slate-100 truncate">
+              {isRecycler ? 'Filament Recycler' : 'Basic 3D Printer'}
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={closeInspector}
+            className="w-6 h-6 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-sm font-bold active:scale-95 transition shrink-0"
+            aria-label="Close inspector"
+          >
+            ×
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <span
+              className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md shrink-0 ${
+                isMaxLevel
+                  ? 'bg-amber-400 text-slate-950'
+                  : isRecycler
+                    ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
+                    : 'bg-orange-500/20 text-orange-300 border border-orange-500/40'
+              }`}
+            >
+              Lv.{machine.level}
+            </span>
+            <p className="text-[10px] text-slate-400 whitespace-nowrap truncate">
+              <span>({machine.row},{machine.col})</span>
+              <span className="mx-1">•</span>
               <span
                 className={
                   status === 'ready'
@@ -98,34 +124,35 @@ export function InspectorDrawer() {
               >
                 {status === 'ready'
                   ? storageFull && isRecycler
-                    ? 'Paused (Full)'
+                    ? 'Full'
                     : 'Ready!'
                   : status === 'working'
-                    ? `Running (${formatDurationCompact(remainingMs)})`
+                    ? formatDurationCompact(remainingMs)
                     : 'Idle'}
               </span>
             </p>
           </div>
-        </div>
 
-        <button
-          type="button"
-          onClick={closeInspector}
-          className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-lg font-bold active:scale-95 transition shrink-0"
-          aria-label="Close inspector"
-        >
-          ×
-        </button>
+          <button
+            type="button"
+            onClick={() => startMoveMode(machine.row, machine.col)}
+            className="h-6 px-2 rounded-md bg-slate-800 hover:bg-sky-500/20 text-sky-300 border border-slate-700 hover:border-sky-400/60 flex items-center gap-1 text-[10px] font-extrabold active:scale-95 transition shrink-0"
+            title="Move machine to an empty tile"
+          >
+            <MoveIcon className="w-3 h-3" />
+            <span>Move</span>
+          </button>
+        </div>
       </div>
 
       {/* Tabs for 3D Printer */}
       {!isRecycler && (
-        <div className="px-4 pt-3 pb-1">
+        <div className="px-3.5 pt-2.5 pb-1">
           <div className="grid grid-cols-2 gap-1 bg-slate-950/70 p-1 rounded-xl border border-slate-800">
             <button
               type="button"
               onClick={() => setInspectorTab('orders')}
-              className={`py-1.5 rounded-lg text-xs font-extrabold transition ${
+              className={`py-1.5 rounded-lg text-[11px] font-extrabold transition ${
                 inspectorTab === 'orders'
                   ? 'bg-orange-500 text-slate-950 shadow'
                   : 'text-slate-400 hover:text-slate-200'
@@ -136,7 +163,7 @@ export function InspectorDrawer() {
             <button
               type="button"
               onClick={() => setInspectorTab('upgrade')}
-              className={`py-1.5 rounded-lg text-xs font-extrabold transition ${
+              className={`py-1.5 rounded-lg text-[11px] font-extrabold transition ${
                 inspectorTab === 'upgrade'
                   ? 'bg-orange-500 text-slate-950 shadow'
                   : 'text-slate-400 hover:text-slate-200'
@@ -149,7 +176,7 @@ export function InspectorDrawer() {
       )}
 
       {/* Scrollable Content */}
-      <div className="flex-1 overflow-y-auto px-4 py-3 flex flex-col gap-3">
+      <div className="flex-1 overflow-y-auto px-3.5 py-2.5 flex flex-col gap-2.5">
         {/* RECYCLER INSPECTOR */}
         {isRecycler && (() => {
           const cur = getRecyclerLevelConfig(machine.level);
@@ -158,14 +185,13 @@ export function InspectorDrawer() {
 
           return (
             <>
-              {/* Quick Action Pill */}
               {status === 'idle' && (
                 <button
                   type="button"
                   onClick={() => startRecycler(machine.row, machine.col)}
                   className="w-full py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-extrabold transition active:scale-[0.98]"
                 >
-                  Start Recycle Cycle ({formatDurationCompact(cur.cycleDurationMs)})
+                  Start Recycle ({formatDurationCompact(cur.cycleDurationMs)})
                 </button>
               )}
               {status === 'ready' && (
@@ -180,14 +206,14 @@ export function InspectorDrawer() {
                   }`}
                 >
                   {storageFull
-                    ? 'Storage Full — Free Space to Collect'
+                    ? 'Storage Full — Free Space'
                     : `Collect +${machine.job?.rewardFilament ?? cur.yieldFilament}g PLA`}
                 </button>
               )}
 
               {/* Stats Card */}
-              <div className="bg-slate-800/90 border border-slate-700/80 rounded-2xl p-3 flex flex-col gap-2">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-2.5 flex flex-col gap-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   Machine Stats
                 </div>
                 <div className="flex items-center justify-between text-xs">
@@ -212,14 +238,14 @@ export function InspectorDrawer() {
                 </div>
               </div>
 
-              {/* Upgrade Button */}
-              <div className="bg-slate-800/90 border border-slate-700/80 rounded-2xl p-3 flex flex-col gap-2">
+              {/* Upgrade Card */}
+              <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-2.5 flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-slate-100">
                     {isMaxLevel ? 'Max Level Reached' : `Upgrade to Lv.${machine.level + 1}`}
                   </span>
-                  <span className="text-[11px] font-semibold text-slate-400">
-                    Lv.{machine.level} / {MAX_MACHINE_LEVEL}
+                  <span className="text-[10px] font-semibold text-slate-400">
+                    {machine.level}/{MAX_MACHINE_LEVEL}
                   </span>
                 </div>
 
@@ -228,7 +254,7 @@ export function InspectorDrawer() {
                     type="button"
                     disabled={!canAffordUpgrade}
                     onClick={() => upgradeMachine(machine.row, machine.col)}
-                    className={`w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-extrabold border transition active:scale-[0.98] ${
+                    className={`w-full flex items-center justify-center gap-1 py-2 rounded-xl text-xs font-extrabold border transition active:scale-[0.98] ${
                       canAffordUpgrade
                         ? 'bg-teal-500 hover:bg-teal-400 text-slate-950 border-teal-300/80'
                         : 'bg-slate-900/80 text-slate-500 border-slate-700 cursor-not-allowed'
@@ -244,8 +270,8 @@ export function InspectorDrawer() {
                 )}
               </div>
 
-              {/* Auto-Hopper Unlock Card (Gem Sink) */}
-              <div className="bg-slate-800/90 border border-cyan-500/35 rounded-2xl p-3 flex flex-col gap-2">
+              {/* Auto-Hopper Unlock Card */}
+              <div className="bg-slate-800/90 border border-cyan-500/35 rounded-xl p-2.5 flex flex-col gap-1.5">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5">
                     <span
@@ -258,16 +284,16 @@ export function InspectorDrawer() {
                     <span className="text-xs font-extrabold text-cyan-200">Auto-Hopper</span>
                   </div>
                   <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300/80">
-                    {machine.autoHopper ? 'Active' : 'Automation'}
+                    {machine.autoHopper ? 'Active' : 'Gem Unlock'}
                   </span>
                 </div>
 
-                <p className="text-[11px] text-slate-400 leading-relaxed">
+                <p className="text-[10px] text-slate-400 leading-snug">
                   {machine.autoHopper
                     ? storageFull
-                      ? 'Paused at 100% because filament storage is full. Auto-resumes once space frees up.'
-                      : 'Auto-collects finished PLA and restarts cycles automatically.'
-                    : 'Automatically collects finished filament and restarts the next cycle whenever storage has room.'}
+                      ? 'Paused at 100% — free up storage to resume.'
+                      : 'Auto-collects PLA and restarts cycles automatically.'
+                    : 'Auto-collects finished PLA and restarts cycles while storage allows.'}
                 </p>
 
                 {!machine.autoHopper && (
@@ -275,7 +301,7 @@ export function InspectorDrawer() {
                     type="button"
                     disabled={!canAffordHopper}
                     onClick={() => unlockAutoHopper(machine.row, machine.col)}
-                    className={`w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-extrabold border transition active:scale-[0.98] ${
+                    className={`w-full flex items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-extrabold border transition active:scale-[0.98] ${
                       canAffordHopper
                         ? 'bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-cyan-200'
                         : 'bg-slate-900/80 text-slate-500 border-slate-700 cursor-not-allowed'
@@ -297,8 +323,8 @@ export function InspectorDrawer() {
         {/* PRINTER — PRINT ORDERS TAB */}
         {!isRecycler && inspectorTab === 'orders' && (
           <>
-            <div className="flex items-center justify-between text-xs px-1">
-              <span className="text-slate-400 font-semibold">Filament Stock</span>
+            <div className="flex items-center justify-between text-[11px] px-0.5">
+              <span className="text-slate-400 font-semibold">Prints to Order Board stock</span>
               <span
                 className={`font-extrabold tabular-nums ${
                   storageFull ? 'text-amber-300' : 'text-sky-300'
@@ -312,23 +338,24 @@ export function InspectorDrawer() {
               <button
                 type="button"
                 onClick={() => collectMachine(machine.row, machine.col)}
-                className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition active:scale-[0.98]"
+                className="w-full py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition active:scale-[0.98]"
               >
-                Collect Finished Print (+{machine.job?.rewardCoins ?? 0}c +{machine.job?.rewardGems ?? 0}◆)
+                Collect to Stock
+                {(machine.job?.tipCoins ?? 0) > 0 ? ` (+${machine.job?.tipCoins}c Tip)` : ''}
               </button>
             )}
 
             {status === 'working' && (
-              <div className="bg-slate-800/90 border border-orange-500/35 rounded-2xl p-3 text-xs text-slate-300">
-                Printer is currently busy. Finish current print in{' '}
+              <div className="bg-slate-800/90 border border-orange-500/35 rounded-xl p-2.5 text-[11px] text-slate-300">
+                Printing finishes in{' '}
                 <span className="font-extrabold text-amber-300 tabular-nums">
                   {formatDurationCompact(remainingMs)}
-                </span>{' '}
-                before starting a new order.
+                </span>
+                .
               </div>
             )}
 
-            <div className="flex flex-col gap-2">
+            <div className="flex flex-col gap-1.5">
               {PRINT_ORDERS.map((order) => {
                 const scaled = getOrderStatsForLevel(order, machine.level);
                 const missingFilament = filament < order.filamentCost;
@@ -340,33 +367,33 @@ export function InspectorDrawer() {
                     type="button"
                     disabled={!canStart}
                     onClick={() => startPrintOrder(machine.row, machine.col, order.id)}
-                    className={`w-full flex items-center justify-between gap-2.5 p-3 rounded-2xl border text-left transition active:scale-[0.98] ${
+                    className={`w-full flex items-center justify-between gap-2 p-2.5 rounded-xl border text-left transition active:scale-[0.98] ${
                       canStart
                         ? 'bg-slate-800 hover:bg-slate-700/90 border-slate-600/80'
                         : 'bg-slate-800/75 border-slate-800 cursor-not-allowed'
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
                         <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          className="w-2 h-2 rounded-full shrink-0"
                           style={{ backgroundColor: order.accentColor }}
                         />
                         <span
-                          className={`text-sm font-extrabold truncate ${
+                          className={`text-xs font-extrabold truncate ${
                             canStart ? 'text-slate-100' : 'text-slate-400'
                           }`}
                         >
                           {order.name}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2 mt-1.5 text-xs font-semibold">
+                      <div className="flex items-center gap-2 mt-1 text-[11px] font-semibold">
                         <span
                           className={`inline-flex items-center gap-1 tabular-nums ${
                             missingFilament ? 'text-rose-400' : 'text-sky-300'
                           }`}
                         >
-                          <SpoolIcon className="w-3.5 h-3.5" />
+                          <SpoolIcon className="w-3 h-3" />
                           {order.filamentCost}g
                         </span>
                         <span className="text-slate-600">•</span>
@@ -376,13 +403,13 @@ export function InspectorDrawer() {
                       </div>
                     </div>
 
-                    <div className={`shrink-0 flex flex-col items-end gap-1 ${canStart ? '' : 'opacity-60'}`}>
-                      <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-300">
-                        <CoinIcon className="w-3.5 h-3.5" />+{scaled.rewardCoins}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-xs font-extrabold text-cyan-300">
-                        <GemIcon className="w-3.5 h-3.5" />+{scaled.rewardGems}
-                      </span>
+                    <div className={`shrink-0 flex flex-col items-end gap-0.5 ${canStart ? '' : 'opacity-60'}`}>
+                      <span className="text-[11px] font-extrabold text-slate-200">+1 Stock</span>
+                      {scaled.tipCoins > 0 && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-amber-300">
+                          <CoinIcon className="w-3 h-3" />+{scaled.tipCoins} tip
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
@@ -397,13 +424,13 @@ export function InspectorDrawer() {
           const next = isMaxLevel ? null : getPrinterLevelConfig(machine.level + 1);
           const curSpeedPct = Math.round((1 - cur.durationMultiplier) * 100);
           const nextSpeedPct = next ? Math.round((1 - next.durationMultiplier) * 100) : null;
-          const curCoinPct = Math.round((cur.coinMultiplier - 1) * 100);
-          const nextCoinPct = next ? Math.round((next.coinMultiplier - 1) * 100) : null;
+          const curTipPct = Math.round((cur.coinMultiplier - 1) * 100);
+          const nextTipPct = next ? Math.round((next.coinMultiplier - 1) * 100) : null;
 
           return (
             <>
-              <div className="bg-slate-800/90 border border-slate-700/80 rounded-2xl p-3 flex flex-col gap-2">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-2.5 flex flex-col gap-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   Printer Performance
                 </div>
                 <div className="flex items-center justify-between text-xs">
@@ -416,26 +443,26 @@ export function InspectorDrawer() {
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300">Coin Payout Bonus</span>
+                  <span className="text-slate-300">Quality Coin Tip</span>
                   <span className="font-extrabold text-amber-300 tabular-nums">
-                    +{curCoinPct}%
-                    {nextCoinPct !== null && (
-                      <span className="text-emerald-400 ml-1">→ +{nextCoinPct}%</span>
+                    +{curTipPct}%
+                    {nextTipPct !== null && (
+                      <span className="text-emerald-400 ml-1">→ +{nextTipPct}%</span>
                     )}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-400 pt-1">
-                  Each level cuts print time by 15% and boosts Coin payout by 20%.
+                <p className="text-[10px] text-slate-400 leading-snug pt-0.5">
+                  Upgrades cut print time by 15%/level and pay an instant Quality Coin Tip when you collect each finished print to stock.
                 </p>
               </div>
 
-              <div className="bg-slate-800/90 border border-slate-700/80 rounded-2xl p-3 flex flex-col gap-2">
+              <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-2.5 flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-slate-100">
                     {isMaxLevel ? 'Max Level Reached' : `Upgrade to Lv.${machine.level + 1}`}
                   </span>
-                  <span className="text-[11px] font-semibold text-slate-400">
-                    Lv.{machine.level} / {MAX_MACHINE_LEVEL}
+                  <span className="text-[10px] font-semibold text-slate-400">
+                    {machine.level}/{MAX_MACHINE_LEVEL}
                   </span>
                 </div>
 
@@ -444,7 +471,7 @@ export function InspectorDrawer() {
                     type="button"
                     disabled={!canAffordUpgrade}
                     onClick={() => upgradeMachine(machine.row, machine.col)}
-                    className={`w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-extrabold border transition active:scale-[0.98] ${
+                    className={`w-full flex items-center justify-center gap-1 py-2 rounded-xl text-xs font-extrabold border transition active:scale-[0.98] ${
                       canAffordUpgrade
                         ? 'bg-orange-500 hover:bg-orange-400 text-slate-950 border-orange-300/80'
                         : 'bg-slate-900/80 text-slate-500 border-slate-700 cursor-not-allowed'
