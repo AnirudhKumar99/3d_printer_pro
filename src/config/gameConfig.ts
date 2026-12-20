@@ -61,10 +61,9 @@ export const TILE_H = 64;
 
 export const STORAGE_KEY = 'printfarm_mvp_save_v1';
 export const AUTO_SAVE_INTERVAL_MS = 3000;
-export const AUTO_HOPPER_TICK_MS = 250;
+export const SIM_TICK_MS = 250;
 
 export const MAX_MACHINE_LEVEL = 5;
-export const AUTO_HOPPER_COST_GEMS = 5;
 
 export const CONTRACT_SLOT_COUNT = 3;
 export const CONTRACT_SKIP_COOLDOWN_MS = 15_000;

@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { AUTO_HOPPER_TICK_MS, AUTO_SAVE_INTERVAL_MS } from './config/gameConfig';
+import { AUTO_SAVE_INTERVAL_MS, SIM_TICK_MS } from './config/gameConfig';
 import { PhaserGame } from './game/PhaserGame';
 import { BottomBar } from './components/BottomBar';
 import { InspectorDrawer } from './components/InspectorDrawer';
@@ -9,14 +9,12 @@ import { useGameStore } from './store/gameStore';
 
 export function App() {
   const saveGame = useGameStore((s) => s.saveGame);
-  const processAutoHoppers = useGameStore((s) => s.processAutoHoppers);
   const processContractCooldowns = useGameStore((s) => s.processContractCooldowns);
   const cancelMoveMode = useGameStore((s) => s.cancelMoveMode);
   const setBuildMode = useGameStore((s) => s.setBuildMode);
 
-  // Auto-save periodically, tick auto-hoppers & contract cooldowns, handle Escape
+  // Auto-save periodically, tick contract cooldowns, handle Escape
   useEffect(() => {
-    processAutoHoppers();
     processContractCooldowns();
 
     const saveId = window.setInterval(() => {
@@ -24,15 +22,13 @@ export function App() {
     }, AUTO_SAVE_INTERVAL_MS);
 
     const simId = window.setInterval(() => {
-      processAutoHoppers();
       processContractCooldowns();
-    }, AUTO_HOPPER_TICK_MS);
+    }, SIM_TICK_MS);
 
     const handleVisibility = () => {
       if (document.visibilityState === 'hidden') {
         saveGame();
       } else {
-        processAutoHoppers();
         processContractCooldowns();
       }
     };
@@ -55,7 +51,7 @@ export function App() {
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [saveGame, processAutoHoppers, processContractCooldowns, cancelMoveMode, setBuildMode]);
+  }, [saveGame, processContractCooldowns, cancelMoveMode, setBuildMode]);
 
   return (
     <main className="w-screen h-[100dvh] bg-slate-950 flex items-center justify-center overflow-hidden">

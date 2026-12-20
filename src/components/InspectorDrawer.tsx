@@ -1,6 +1,5 @@
 import { useEffect, useState } from 'react';
 import {
-  AUTO_HOPPER_COST_GEMS,
   MAX_MACHINE_LEVEL,
   PRINT_ORDERS,
   getNextUpgradeCost,
@@ -14,7 +13,7 @@ import {
   getMachineStatus,
   useGameStore,
 } from '../store/gameStore';
-import { CoinIcon, GemIcon, PrinterIcon, RecyclerIcon, SpoolIcon } from './Icons';
+import { CoinIcon, PrinterIcon, RecyclerIcon, SpoolIcon } from './Icons';
 
 function MoveIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
   return (
@@ -33,7 +32,6 @@ export function InspectorDrawer() {
   const selectedCoords = useGameStore((s) => s.selectedMachineCoords);
   const grid = useGameStore((s) => s.grid);
   const coins = useGameStore((s) => s.coins);
-  const gems = useGameStore((s) => s.gems);
   const filament = useGameStore((s) => s.filament);
   const maxFilament = useGameStore((s) => s.maxFilament);
   const inspectorTab = useGameStore((s) => s.inspectorTab);
@@ -42,7 +40,6 @@ export function InspectorDrawer() {
   const startMoveMode = useGameStore((s) => s.startMoveMode);
   const startPrintOrder = useGameStore((s) => s.startPrintOrder);
   const upgradeMachine = useGameStore((s) => s.upgradeMachine);
-  const unlockAutoHopper = useGameStore((s) => s.unlockAutoHopper);
   const startRecycler = useGameStore((s) => s.startRecycler);
   const collectMachine = useGameStore((s) => s.collectMachine);
 
@@ -181,7 +178,6 @@ export function InspectorDrawer() {
         {isRecycler && (() => {
           const cur = getRecyclerLevelConfig(machine.level);
           const next = isMaxLevel ? null : getRecyclerLevelConfig(machine.level + 1);
-          const canAffordHopper = gems >= AUTO_HOPPER_COST_GEMS;
 
           return (
             <>
@@ -266,53 +262,6 @@ export function InspectorDrawer() {
                     </span>
                     <CoinIcon className="w-3.5 h-3.5" />
                     <span className={canAffordUpgrade ? 'text-slate-950' : 'text-rose-400'}>)</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Auto-Hopper Unlock Card */}
-              <div className="bg-slate-800/90 border border-cyan-500/35 rounded-xl p-2.5 flex flex-col gap-1.5">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        machine.autoHopper
-                          ? 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.85)]'
-                          : 'bg-slate-600'
-                      }`}
-                    />
-                    <span className="text-xs font-extrabold text-cyan-200">Auto-Hopper</span>
-                  </div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300/80">
-                    {machine.autoHopper ? 'Active' : 'Gem Unlock'}
-                  </span>
-                </div>
-
-                <p className="text-[10px] text-slate-400 leading-snug">
-                  {machine.autoHopper
-                    ? storageFull
-                      ? 'Paused at 100% — free up storage to resume.'
-                      : 'Auto-collects PLA and restarts cycles automatically.'
-                    : 'Auto-collects finished PLA and restarts cycles while storage allows.'}
-                </p>
-
-                {!machine.autoHopper && (
-                  <button
-                    type="button"
-                    disabled={!canAffordHopper}
-                    onClick={() => unlockAutoHopper(machine.row, machine.col)}
-                    className={`w-full flex items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-extrabold border transition active:scale-[0.98] ${
-                      canAffordHopper
-                        ? 'bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-cyan-200'
-                        : 'bg-slate-900/80 text-slate-500 border-slate-700 cursor-not-allowed'
-                    }`}
-                  >
-                    <span>Unlock Auto-Hopper</span>
-                    <span className={canAffordHopper ? 'text-slate-950' : 'text-rose-400'}>
-                      ({AUTO_HOPPER_COST_GEMS}
-                    </span>
-                    <GemIcon className="w-3.5 h-3.5" />
-                    <span className={canAffordHopper ? 'text-slate-950' : 'text-rose-400'}>)</span>
                   </button>
                 )}
               </div>

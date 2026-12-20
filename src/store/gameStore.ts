@@ -1,6 +1,5 @@
 import { create } from 'zustand';
 import {
-  AUTO_HOPPER_COST_GEMS,
   CONTRACT_SKIP_COOLDOWN_MS,
   CONTRACT_SLOT_COUNT,
   CONTRACT_TEMPLATES,
@@ -42,7 +41,6 @@ export interface MachineEntity {
   row: number;
   col: number;
   level: number;
-  autoHopper: boolean;
   job: ActiveJob | null;
 }
 
@@ -108,8 +106,6 @@ export interface GameActions {
   upgradeStorageRack: () => boolean;
   /** Upgrade a placed machine to the next level (1..5) */
   upgradeMachine: (row: number, col: number) => boolean;
-  /** Unlock one-time Auto-Hopper automation on a recycler (5 Gems) */
-  unlockAutoHopper: (row: number, col: number) => boolean;
   /** Sell 20g filament for 15 coins */
   sellFilament: () => boolean;
   /** Place the currently selected build machine on an empty tile */
@@ -127,8 +123,6 @@ export interface GameActions {
     text?: string;
     color?: string;
   };
-  /** Advance all automated recyclers */
-  processAutoHoppers: (now?: number) => boolean;
   /** Main tile tap handler used by the Phaser layer */
   handleTileTap: (row: number, col: number) => {
     action:
@@ -222,7 +216,6 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
       row: p.row,
       col: p.col,
       level: 1,
-      autoHopper: false,
       job: null,
     };
   }
@@ -385,13 +378,13 @@ function migrateGrid(rawGrid: unknown): GridCell[][] | null {
         }
       }
 
+      // Explicitly construct migrated entity so legacy fields (e.g., autoHopper) are stripped cleanly
       migrated[r][c] = {
         id: candidate.id,
         type: candidate.type,
         row: r,
         col: c,
         level: clampMachineLevel(candidate.level),
-        autoHopper: candidate.type === 'recycler' && Boolean(candidate.autoHopper),
         job: safeJob,
       };
     }
@@ -602,7 +595,7 @@ export const useGameStore = create<GameStore>((set, get) => {
 
       const nextGrid = cloneGrid(state.grid);
       nextGrid[from.row][from.col] = null;
-      // Preserve 100% of machine state (id, type, level, autoHopper, active/ready job)
+      // Preserve 100% of machine state (id, type, level, active/ready job)
       nextGrid[toRow][toCol] = {
         ...entity,
         row: toRow,
@@ -751,7 +744,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         maxFilament: nextMaxFilament,
         lastSavedAt: savedAt,
       });
-      get().processAutoHoppers();
       return true;
     },
 
@@ -794,43 +786,6 @@ export const useGameStore = create<GameStore>((set, get) => {
       return true;
     },
 
-    unlockAutoHopper: (row, col) => {
-      const state = get();
-      if (!isValidCoord(row, col)) return false;
-      const cell = state.grid[row][col];
-      if (!cell || cell.type !== 'recycler' || cell.autoHopper) return false;
-      if (state.gems < AUTO_HOPPER_COST_GEMS) return false;
-
-      const nextGrid = cloneGrid(state.grid);
-      nextGrid[row][col] = {
-        ...cell,
-        autoHopper: true,
-      };
-      const nextGems = state.gems - AUTO_HOPPER_COST_GEMS;
-      const pendingFeedback = queueFeedback(
-        state.pendingFeedback,
-        row,
-        col,
-        'Auto-Hopper ON',
-        '#22d3ee',
-      );
-      const updated: GameState = {
-        ...state,
-        gems: nextGems,
-        grid: nextGrid,
-        pendingFeedback,
-      };
-      const savedAt = writePersistedState(updated);
-      set({
-        gems: nextGems,
-        grid: nextGrid,
-        pendingFeedback,
-        lastSavedAt: savedAt,
-      });
-      get().processAutoHoppers();
-      return true;
-    },
-
     sellFilament: () => {
       const state = get();
       if (state.filament < SELL_FILAMENT_BUNDLE.grams) return false;
@@ -847,7 +802,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         filament: nextFilament,
         lastSavedAt: savedAt,
       });
-      get().processAutoHoppers();
       return true;
     },
 
@@ -869,7 +823,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         row,
         col,
         level: 1,
-        autoHopper: false,
         job: null,
       };
       const nextCoins = state.coins - cfg.costCoins;
@@ -983,7 +936,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         pendingFeedback,
         lastSavedAt: savedAt,
       });
-      get().processAutoHoppers();
       return true;
     },
 
@@ -1073,85 +1025,6 @@ export const useGameStore = create<GameStore>((set, get) => {
       return { status: 'collected', ...feedback };
     },
 
-    processAutoHoppers: (now = Date.now()) => {
-      const state = get();
-      let changed = false;
-      let nextFilament = state.filament;
-      let nextGrid: GridCell[][] | null = null;
-      let nextFeedback = state.pendingFeedback;
-
-      for (let r = 0; r < GRID_ROWS; r++) {
-        for (let c = 0; c < GRID_COLS; c++) {
-          const cell = state.grid[r][c];
-          if (!cell || cell.type !== 'recycler' || !cell.autoHopper) continue;
-
-          const status = getMachineStatus(cell, now);
-          if (status === 'ready' && cell.job) {
-            const spaceLeft = state.maxFilament - nextFilament;
-            if (spaceLeft <= 0) continue;
-
-            const rawGain = cell.job.rewardFilament ?? getRecyclerLevelConfig(cell.level).yieldFilament;
-            const actualGain = Math.min(rawGain, spaceLeft);
-            nextFilament += actualGain;
-
-            if (!nextGrid) nextGrid = cloneGrid(state.grid);
-            const lvlCfg = getRecyclerLevelConfig(cell.level);
-            const nextJob: ActiveJob | null =
-              nextFilament < state.maxFilament
-                ? {
-                    kind: 'recycle',
-                    startedAt: now,
-                    durationMs: lvlCfg.cycleDurationMs,
-                    rewardFilament: lvlCfg.yieldFilament,
-                  }
-                : null;
-            nextGrid[r][c] = {
-              ...cell,
-              job: nextJob,
-            };
-            nextFeedback = queueFeedback(
-              nextFeedback,
-              r,
-              c,
-              `+${actualGain}g`,
-              actualGain < rawGain ? '#fbbf24' : '#22d3ee',
-            );
-            changed = true;
-          } else if (status === 'idle' && nextFilament < state.maxFilament) {
-            if (!nextGrid) nextGrid = cloneGrid(state.grid);
-            const lvlCfg = getRecyclerLevelConfig(cell.level);
-            nextGrid[r][c] = {
-              ...cell,
-              job: {
-                kind: 'recycle',
-                startedAt: now,
-                durationMs: lvlCfg.cycleDurationMs,
-                rewardFilament: lvlCfg.yieldFilament,
-              },
-            };
-            changed = true;
-          }
-        }
-      }
-
-      if (!changed || !nextGrid) return false;
-
-      const updated: GameState = {
-        ...state,
-        filament: nextFilament,
-        grid: nextGrid,
-        pendingFeedback: nextFeedback,
-      };
-      const savedAt = writePersistedState(updated);
-      set({
-        filament: nextFilament,
-        grid: nextGrid,
-        pendingFeedback: nextFeedback,
-        lastSavedAt: savedAt,
-      });
-      return true;
-    },
-
     handleTileTap: (row, col) => {
       const state = get();
       if (!isValidCoord(row, col)) return { action: 'none' };
@@ -1198,9 +1071,6 @@ export const useGameStore = create<GameStore>((set, get) => {
           };
         }
         if (res.status === 'collected') {
-          if (cell.type === 'recycler' && cell.autoHopper) {
-            get().processAutoHoppers();
-          }
           return {
             action: 'collected',
             feedback: { text: res.text ?? '', color: res.color ?? '#38bdf8' },

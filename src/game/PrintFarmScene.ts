@@ -24,11 +24,8 @@ interface MachineVisual {
   row: number;
   col: number;
   level: number;
-  autoHopper: boolean;
   sprite: Phaser.GameObjects.Image;
   statusDot: Phaser.GameObjects.Graphics;
-  autoBeacon: Phaser.GameObjects.Graphics;
-  autoRing: Phaser.GameObjects.Ellipse;
   levelBadgeBg: Phaser.GameObjects.Graphics;
   levelBadgeText: Phaser.GameObjects.Text;
   fullTag: Phaser.GameObjects.Text;
@@ -41,7 +38,6 @@ interface MachineVisual {
   bobTween: Phaser.Tweens.Tween | null;
   glowTween: Phaser.Tweens.Tween | null;
   idleDotTween: Phaser.Tweens.Tween | null;
-  autoTween: Phaser.Tweens.Tween | null;
   lastStatus: MachineStatus;
   baseScale: number;
 }
@@ -501,14 +497,6 @@ export class PrintFarmScene extends Phaser.Scene {
     const statusDot = this.add.graphics();
     statusDot.setDepth(115 + entity.row + entity.col);
 
-    const autoRing = this.add.ellipse(0, 0, 14, 14, 0x22d3ee, 0.35);
-    autoRing.setDepth(104 + entity.row + entity.col);
-    autoRing.setVisible(false);
-
-    const autoBeacon = this.add.graphics();
-    autoBeacon.setDepth(105 + entity.row + entity.col);
-    autoBeacon.setVisible(false);
-
     const levelBadgeBg = this.add.graphics();
     levelBadgeBg.setDepth(106 + entity.row + entity.col);
     levelBadgeBg.setVisible(false);
@@ -588,11 +576,8 @@ export class PrintFarmScene extends Phaser.Scene {
       row: entity.row,
       col: entity.col,
       level: entity.level,
-      autoHopper: entity.autoHopper,
       sprite,
       statusDot,
-      autoBeacon,
-      autoRing,
       levelBadgeBg,
       levelBadgeText,
       fullTag,
@@ -605,7 +590,6 @@ export class PrintFarmScene extends Phaser.Scene {
       bobTween: null,
       glowTween: null,
       idleDotTween: null,
-      autoTween: null,
       lastStatus: 'idle',
       baseScale,
     };
@@ -642,44 +626,9 @@ export class PrintFarmScene extends Phaser.Scene {
     v.levelBadgeText.setVisible(true);
   }
 
-  private drawAutoBeacon(v: MachineVisual): void {
-    v.autoBeacon.clear();
-    if (v.type !== 'recycler' || !v.autoHopper) {
-      v.autoBeacon.setVisible(false);
-      v.autoRing.setVisible(false);
-      v.autoTween?.stop();
-      v.autoTween = null;
-      return;
-    }
-    const pos = this.isoToScreen(v.row, v.col);
-    const ax = pos.x - 28 * this.gridScale;
-    const ay = pos.y + 6 * this.gridScale;
-
-    v.autoRing.setPosition(ax, ay);
-    v.autoRing.setVisible(true);
-    v.autoBeacon.fillStyle(0x0f172a, 0.9);
-    v.autoBeacon.fillCircle(ax, ay, 5.5);
-    v.autoBeacon.fillStyle(0x22d3ee, 1);
-    v.autoBeacon.fillCircle(ax, ay, 3.6);
-    v.autoBeacon.setVisible(true);
-
-    if (!v.autoTween) {
-      v.autoTween = this.tweens.add({
-        targets: v.autoRing,
-        scale: { from: 0.7, to: 1.55 },
-        alpha: { from: 0.6, to: 0.05 },
-        duration: 1100,
-        repeat: -1,
-        ease: 'Sine.easeOut',
-      });
-    }
-  }
-
   private updateVisualDepths(v: MachineVisual): void {
     const d = v.row + v.col;
     v.sprite.setDepth(d);
-    v.autoRing.setDepth(104 + d);
-    v.autoBeacon.setDepth(105 + d);
     v.levelBadgeBg.setDepth(106 + d);
     v.levelBadgeText.setDepth(107 + d);
     v.barBg.setDepth(110 + d);
@@ -747,7 +696,6 @@ export class PrintFarmScene extends Phaser.Scene {
     );
 
     this.drawLevelBadge(visual);
-    this.drawAutoBeacon(visual);
   }
 
   private destroyMachineVisual(v: MachineVisual): void {
@@ -755,11 +703,8 @@ export class PrintFarmScene extends Phaser.Scene {
     v.bobTween?.stop();
     v.glowTween?.stop();
     v.idleDotTween?.stop();
-    v.autoTween?.stop();
     v.sprite.destroy();
     v.statusDot.destroy();
-    v.autoBeacon.destroy();
-    v.autoRing.destroy();
     v.levelBadgeBg.destroy();
     v.levelBadgeText.destroy();
     v.fullTag.destroy();
@@ -801,17 +746,12 @@ export class PrintFarmScene extends Phaser.Scene {
     now: number,
     storageFull: boolean,
   ): void {
-    // Keep level badge & auto-hopper beacon synced
+    // Keep level badge synced
     if (v.level !== entity.level) {
       v.level = entity.level;
       this.drawLevelBadge(v);
       this.popMachineBounce(v.id, 1.13);
       this.spawnBurst(v.row, v.col, entity.type === 'recycler' ? 0x2dd4bf : 0xfbbf24);
-    }
-    if (v.autoHopper !== entity.autoHopper) {
-      v.autoHopper = entity.autoHopper;
-      this.drawAutoBeacon(v);
-      this.spawnBurst(v.row, v.col, 0x22d3ee);
     }
 
     const status = getMachineStatus(entity, now);
