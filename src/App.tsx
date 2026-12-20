@@ -2,8 +2,10 @@ import { useEffect } from 'react';
 import { AUTO_SAVE_INTERVAL_MS, SIM_TICK_MS } from './config/gameConfig';
 import { PhaserGame } from './game/PhaserGame';
 import { BottomBar } from './components/BottomBar';
+import { BuildCatalogDrawer } from './components/BuildCatalogDrawer';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { OrderBoard } from './components/OrderBoard';
+import { StorageModal } from './components/StorageModal';
 import { TopHud } from './components/TopHud';
 import { useGameStore } from './store/gameStore';
 
@@ -13,6 +15,8 @@ export function App() {
   const cancelMoveMode = useGameStore((s) => s.cancelMoveMode);
   const setBuildMode = useGameStore((s) => s.setBuildMode);
   const setDraggingMaterial = useGameStore((s) => s.setDraggingMaterial);
+  const closeStorageModal = useGameStore((s) => s.closeStorageModal);
+  const closeBuildCatalog = useGameStore((s) => s.closeBuildCatalog);
 
   // Auto-save periodically, tick contract cooldowns, handle Escape
   useEffect(() => {
@@ -39,6 +43,8 @@ export function App() {
         cancelMoveMode();
         setBuildMode(null);
         setDraggingMaterial(null);
+        closeStorageModal();
+        closeBuildCatalog();
       }
     };
 
@@ -53,7 +59,15 @@ export function App() {
       window.removeEventListener('keydown', handleKeyDown);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [saveGame, processContractCooldowns, cancelMoveMode, setBuildMode, setDraggingMaterial]);
+  }, [
+    saveGame,
+    processContractCooldowns,
+    cancelMoveMode,
+    setBuildMode,
+    setDraggingMaterial,
+    closeStorageModal,
+    closeBuildCatalog,
+  ]);
 
   return (
     <main className="w-screen h-[100dvh] bg-slate-950 flex items-center justify-center overflow-hidden">
@@ -63,7 +77,9 @@ export function App() {
         <TopHud />
         <OrderBoard />
         <BottomBar />
+        <BuildCatalogDrawer />
         <InspectorDrawer />
+        <StorageModal />
       </section>
     </main>
   );

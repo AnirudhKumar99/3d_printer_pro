@@ -7,34 +7,39 @@ import {
 } from '../config/gameConfig';
 import { resolveClientToGrid } from '../game/gridBridge';
 import { useGameStore } from '../store/gameStore';
-import { CoinIcon, PetgBagIcon, PlaBagIcon, PrinterIcon, RecyclerIcon } from './Icons';
+import { PetgBagIcon, PlaBagIcon } from './Icons';
 
 interface DragPos {
   x: number;
   y: number;
 }
 
+function BuildGridIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <rect x="3" y="3" width="7" height="7" rx="1.5" />
+      <rect x="14" y="3" width="7" height="7" rx="1.5" />
+      <rect x="3" y="14" width="7" height="7" rx="1.5" />
+      <line x1="17.5" y1="14" x2="17.5" y2="21" />
+      <line x1="14" y1="17.5" x2="21" y2="17.5" />
+    </svg>
+  );
+}
+
 export function BottomBar() {
-  const coins = useGameStore((s) => s.coins);
   const buildMode = useGameStore((s) => s.buildMode);
+  const buildCatalogOpen = useGameStore((s) => s.buildCatalogOpen);
   const movingCoords = useGameStore((s) => s.movingMachineCoords);
   const draggingMaterial = useGameStore((s) => s.draggingMaterial);
   const recyclerTechLevel = useGameStore((s) => s.recyclerTechLevel);
   const petgUnlocked = useGameStore((s) => s.petgUnlocked);
   const grid = useGameStore((s) => s.grid);
   const setBuildMode = useGameStore((s) => s.setBuildMode);
+  const toggleBuildCatalog = useGameStore((s) => s.toggleBuildCatalog);
   const setDraggingMaterial = useGameStore((s) => s.setDraggingMaterial);
   const cancelMoveMode = useGameStore((s) => s.cancelMoveMode);
 
   const [dragPos, setDragPos] = useState<DragPos | null>(null);
-
-  const recyclerCfg = MACHINES.recycler;
-  const printerCfg = MACHINES.printer;
-
-  const canBuyRecycler = coins >= recyclerCfg.costCoins;
-  const canBuyPrinter = coins >= printerCfg.costCoins;
-  const isPlacingRecycler = buildMode === 'recycler';
-  const isPlacingPrinter = buildMode === 'printer';
 
   const movingEntity = movingCoords ? grid[movingCoords.row]?.[movingCoords.col] : null;
   const plaYield = getRecyclerYieldForTech(recyclerTechLevel, 'pla');
@@ -49,7 +54,6 @@ export function BottomBar() {
 
     const tryLoadAt = (clientX: number, clientY: number) => {
       const store = useGameStore.getState();
-      // Check exact floor tile first, then slightly below (so sweeping over a tall hopper chute also loads!)
       const candidates = [
         resolveClientToGrid(clientX, clientY),
         resolveClientToGrid(clientX, clientY + 26),
@@ -128,19 +132,29 @@ export function BottomBar() {
 
         {/* Build Mode Banner */}
         {!movingEntity && !draggingMaterial && buildMode && (
-          <div className="pointer-events-auto mx-auto px-3.5 py-1.5 rounded-full bg-emerald-500/20 border border-emerald-400/60 backdrop-blur-md text-xs font-semibold text-emerald-200 shadow-lg animate-fade-in">
-            Tap a glowing empty floor tile to place {MACHINES[buildMode].shortLabel}
+          <div className="pointer-events-auto mx-auto flex items-center gap-3 px-4 py-1.5 rounded-full bg-emerald-950/95 border border-emerald-400/70 backdrop-blur-md shadow-xl animate-fade-in">
+            <span className="text-xs font-bold text-emerald-200">
+              Tap a glowing empty floor tile to place {MACHINES[buildMode].shortLabel}
+            </span>
+            <button
+              type="button"
+              onClick={() => setBuildMode(null)}
+              className="px-2.5 py-0.5 rounded-full bg-emerald-400 hover:bg-emerald-300 text-slate-950 text-[11px] font-extrabold active:scale-95 transition"
+            >
+              Cancel
+            </button>
           </div>
         )}
 
+        {/* Scalable Bottom Tray: Scrollable Raw Material Bags + Single Build Button */}
         {!movingEntity && (
-          <div className="pointer-events-auto mx-auto flex items-stretch gap-2 bg-slate-900/90 backdrop-blur-md border border-slate-700/80 rounded-2xl p-2 shadow-2xl">
-            {/* Raw Material Bag Tray (Township-style drag-and-sweep) */}
-            <div className="flex items-center gap-1.5 pr-2 border-r border-slate-700/80">
+          <div className="pointer-events-auto mx-auto max-w-[min(560px,calc(100vw-24px))] flex items-stretch gap-2 bg-slate-900/92 backdrop-blur-md border border-slate-700/80 rounded-2xl p-2 shadow-2xl">
+            {/* Horizontally Scrollable Raw Material Bag Tray */}
+            <div className="flex-1 flex items-center gap-2 overflow-x-auto pr-2 border-r border-slate-700/80">
               <button
                 type="button"
                 onPointerDown={(e) => handleBagPointerDown('pla', e)}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-left transition select-none touch-none min-h-[50px] cursor-grab active:cursor-grabbing ${
+                className={`shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-xl border text-left transition select-none touch-none min-h-[50px] cursor-grab active:cursor-grabbing ${
                   draggingMaterial === 'pla'
                     ? 'bg-cyan-500/30 border-cyan-300 ring-2 ring-cyan-400/50 scale-95'
                     : 'bg-slate-800/95 hover:bg-slate-700/90 border-cyan-500/45'
@@ -148,7 +162,7 @@ export function BottomBar() {
                 title="Drag across idle Recyclers to load PLA (5s cycle)"
               >
                 <PlaBagIcon className="w-7 h-7 shrink-0 pointer-events-none" />
-                <div className="leading-tight pointer-events-none">
+                <div className="leading-tight pointer-events-none whitespace-nowrap">
                   <div className="text-[11px] font-extrabold text-cyan-200">PLA Bag</div>
                   <div className="text-[10px] font-bold text-slate-400">
                     {RECYCLER_CYCLE_MS.pla / 1000}s · +{plaYield}g
@@ -160,7 +174,7 @@ export function BottomBar() {
                 <button
                   type="button"
                   onPointerDown={(e) => handleBagPointerDown('petg', e)}
-                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-left transition select-none touch-none min-h-[50px] cursor-grab active:cursor-grabbing ${
+                  className={`shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-xl border text-left transition select-none touch-none min-h-[50px] cursor-grab active:cursor-grabbing ${
                     draggingMaterial === 'petg'
                       ? 'bg-purple-500/30 border-purple-300 ring-2 ring-purple-400/50 scale-95'
                       : 'bg-slate-800/95 hover:bg-slate-700/90 border-purple-500/50'
@@ -168,7 +182,7 @@ export function BottomBar() {
                   title="Drag across idle Recyclers to load PETG (20s cycle)"
                 >
                   <PetgBagIcon className="w-7 h-7 shrink-0 pointer-events-none" />
-                  <div className="leading-tight pointer-events-none">
+                  <div className="leading-tight pointer-events-none whitespace-nowrap">
                     <div className="text-[11px] font-extrabold text-purple-200">PETG Bag</div>
                     <div className="text-[10px] font-bold text-amber-300/90">
                       {RECYCLER_CYCLE_MS.petg / 1000}s · +{petgYield}g
@@ -178,84 +192,22 @@ export function BottomBar() {
               )}
             </div>
 
-            {/* Build Buttons */}
-            <div className="flex items-stretch gap-2">
-              <button
-                type="button"
-                onClick={() => setBuildMode(isPlacingRecycler ? null : 'recycler')}
-                disabled={!canBuyRecycler && !isPlacingRecycler}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-left transition active:scale-[0.97] min-h-[50px] ${
-                  isPlacingRecycler
-                    ? 'bg-emerald-500 text-slate-950 border-emerald-200 shadow-lg shadow-emerald-500/25'
-                    : canBuyRecycler
-                      ? 'bg-slate-800/95 hover:bg-slate-700/95 text-slate-100 border-teal-500/50'
-                      : 'bg-slate-800/45 text-slate-500 border-slate-700/50 cursor-not-allowed'
-                }`}
-              >
-                <RecyclerIcon className="w-6 h-6 shrink-0" />
-                <div className="leading-tight">
-                  <div className="text-[11px] font-extrabold whitespace-nowrap">
-                    {isPlacingRecycler ? 'Cancel' : 'Build Recycler'}
-                  </div>
-                  <div
-                    className={`flex items-center gap-0.5 text-[10px] font-bold mt-0.5 ${
-                      isPlacingRecycler
-                        ? 'text-emerald-950'
-                        : canBuyRecycler
-                          ? 'text-amber-300'
-                          : 'text-rose-400'
-                    }`}
-                  >
-                    {isPlacingRecycler ? (
-                      <span>Placing…</span>
-                    ) : (
-                      <>
-                        <CoinIcon className="w-3 h-3 shrink-0" />
-                        <span>{recyclerCfg.costCoins}c</span>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setBuildMode(isPlacingPrinter ? null : 'printer')}
-                disabled={!canBuyPrinter && !isPlacingPrinter}
-                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-left transition active:scale-[0.97] min-h-[50px] ${
-                  isPlacingPrinter
-                    ? 'bg-emerald-500 text-slate-950 border-emerald-200 shadow-lg shadow-emerald-500/25'
-                    : canBuyPrinter
-                      ? 'bg-slate-800/95 hover:bg-slate-700/95 text-slate-100 border-orange-500/50'
-                      : 'bg-slate-800/45 text-slate-500 border-slate-700/50 cursor-not-allowed'
-                }`}
-              >
-                <PrinterIcon className="w-6 h-6 shrink-0" />
-                <div className="leading-tight">
-                  <div className="text-[11px] font-extrabold whitespace-nowrap">
-                    {isPlacingPrinter ? 'Cancel' : 'Build Printer'}
-                  </div>
-                  <div
-                    className={`flex items-center gap-0.5 text-[10px] font-bold mt-0.5 ${
-                      isPlacingPrinter
-                        ? 'text-emerald-950'
-                        : canBuyPrinter
-                          ? 'text-amber-300'
-                          : 'text-rose-400'
-                    }`}
-                  >
-                    {isPlacingPrinter ? (
-                      <span>Placing…</span>
-                    ) : (
-                      <>
-                        <CoinIcon className="w-3 h-3 shrink-0" />
-                        <span>{printerCfg.costCoins}c</span>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </button>
-            </div>
+            {/* Single Prominent Build Button -> Opens Build Catalog Drawer */}
+            <button
+              type="button"
+              onClick={() => (buildMode ? setBuildMode(null) : toggleBuildCatalog())}
+              className={`shrink-0 flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-extrabold transition active:scale-[0.97] min-h-[50px] whitespace-nowrap ${
+                buildMode
+                  ? 'bg-emerald-500 text-slate-950 border-emerald-200 shadow-lg shadow-emerald-500/25'
+                  : buildCatalogOpen
+                    ? 'bg-amber-400 text-slate-950 border-amber-200 shadow-lg shadow-amber-400/20'
+                    : 'bg-slate-800/95 hover:bg-slate-700 text-amber-300 border-amber-500/50'
+              }`}
+              aria-expanded={buildCatalogOpen}
+            >
+              <BuildGridIcon className="w-4 h-4 shrink-0" />
+              <span>{buildMode ? 'Cancel' : 'Build'}</span>
+            </button>
           </div>
         )}
       </footer>

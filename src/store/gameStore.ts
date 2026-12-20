@@ -75,6 +75,8 @@ export type MachineStatus = 'idle' | 'working' | 'ready';
 
 export type InspectorTab = 'orders' | 'upgrade';
 
+export type StorageModalTab = 'filaments' | 'prints';
+
 export interface FloatingFeedback {
   id: number;
   row: number;
@@ -109,6 +111,11 @@ export interface CollectResult {
 export interface GameActions {
   setBuildMode: (mode: MachineType | null) => void;
   setDraggingMaterial: (material: FilamentMaterial | null) => void;
+  openStorageModal: (tab?: StorageModalTab) => void;
+  closeStorageModal: () => void;
+  setStorageModalTab: (tab: StorageModalTab) => void;
+  toggleBuildCatalog: () => void;
+  closeBuildCatalog: () => void;
   selectMachine: (row: number, col: number, tab?: InspectorTab) => void;
   setInspectorTab: (tab: InspectorTab) => void;
   closeInspector: () => void;
@@ -123,6 +130,8 @@ export interface GameActions {
   unlockPetg: () => boolean;
   upgradeMachine: (row: number, col: number) => boolean;
   sellFilament: (material?: FilamentMaterial, amount?: number) => boolean;
+  /** Quick-sell 1 finished print for lower Coins than Customer Orders */
+  sellFinishedPrint: (orderId: OrderId) => boolean;
   placeMachine: (row: number, col: number) => boolean;
   startRecycler: (row: number, col: number, material?: FilamentMaterial, silent?: boolean) => boolean;
   startPrintOrder: (row: number, col: number, orderId: OrderId) => boolean;
@@ -159,6 +168,9 @@ export interface GameState {
   grid: GridCell[][];
   nextMachineNum: number;
   buildMode: MachineType | null;
+  buildCatalogOpen: boolean;
+  storageModalOpen: boolean;
+  storageModalTab: StorageModalTab;
   draggingMaterial: FilamentMaterial | null;
   movingMachineCoords: { row: number; col: number } | null;
   selectedMachineCoords: { row: number; col: number } | null;
@@ -259,6 +271,9 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
     grid,
     nextMachineNum,
     buildMode: null,
+    buildCatalogOpen: false,
+    storageModalOpen: false,
+    storageModalTab: 'filaments',
     draggingMaterial: null,
     movingMachineCoords: null,
     selectedMachineCoords: null,
@@ -496,6 +511,9 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       grid: migratedGrid,
       nextMachineNum: Math.max(1, Math.floor(parsed.nextMachineNum)),
       buildMode: null,
+      buildCatalogOpen: false,
+      storageModalOpen: false,
+      storageModalTab: 'filaments',
       draggingMaterial: null,
       movingMachineCoords: null,
       selectedMachineCoords: null,
@@ -622,6 +640,8 @@ export const useGameStore = create<GameStore>((set, get) => {
         }
         return {
           buildMode: state.buildMode === mode ? null : mode,
+          buildCatalogOpen: false,
+          storageModalOpen: false,
           draggingMaterial: null,
           movingMachineCoords: null,
           selectedMachineCoords: null,
@@ -629,11 +649,48 @@ export const useGameStore = create<GameStore>((set, get) => {
       });
     },
 
+    openStorageModal: (tab) => {
+      set((state) => ({
+        storageModalOpen: true,
+        storageModalTab: tab ?? state.storageModalTab,
+        buildCatalogOpen: false,
+      }));
+    },
+
+    closeStorageModal: () => {
+      set({ storageModalOpen: false });
+    },
+
+    setStorageModalTab: (tab) => {
+      set({ storageModalTab: tab });
+    },
+
+    toggleBuildCatalog: () => {
+      set((state) => {
+        const nextOpen = !state.buildCatalogOpen;
+        return {
+          buildCatalogOpen: nextOpen,
+          ...(nextOpen
+            ? {
+                selectedMachineCoords: null,
+                storageModalOpen: false,
+                buildMode: null,
+                movingMachineCoords: null,
+              }
+            : {}),
+        };
+      });
+    },
+
+    closeBuildCatalog: () => {
+      set({ buildCatalogOpen: false });
+    },
+
     setDraggingMaterial: (material) => {
       if (material === 'petg' && !get().petgUnlocked) return;
       set({
         draggingMaterial: material,
-        ...(material ? { buildMode: null, movingMachineCoords: null } : {}),
+        ...(material ? { buildMode: null, buildCatalogOpen: false, movingMachineCoords: null } : {}),
       });
     },
 
@@ -647,6 +704,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         selectedMachineCoords: { row, col },
         inspectorTab: cell.type === 'recycler' ? 'upgrade' : defaultTab,
         buildMode: null,
+        buildCatalogOpen: false,
         draggingMaterial: null,
         movingMachineCoords: null,
       });
@@ -942,6 +1000,30 @@ export const useGameStore = create<GameStore>((set, get) => {
       set({
         coins: nextCoins,
         filament: nextFilament,
+        lastSavedAt: savedAt,
+      });
+      return true;
+    },
+
+    sellFinishedPrint: (orderId) => {
+      const state = get();
+      const have = state.finishedInventory[orderId] ?? 0;
+      const cfg = PRINT_ORDER_MAP[orderId];
+      if (!cfg || have <= 0) return false;
+      const nextCoins = state.coins + cfg.quickSellCoins;
+      const nextInventory: FinishedInventory = {
+        ...state.finishedInventory,
+        [orderId]: have - 1,
+      };
+      const updated: GameState = {
+        ...state,
+        coins: nextCoins,
+        finishedInventory: nextInventory,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        coins: nextCoins,
+        finishedInventory: nextInventory,
         lastSavedAt: savedAt,
       });
       return true;
@@ -1265,10 +1347,10 @@ export const useGameStore = create<GameStore>((set, get) => {
         return { action: 'busy' };
       }
 
+      // Clicking an idle Recycler opens its Inspector Drawer ONLY (drag-and-sweep loads bags!)
       if (cell.type === 'recycler') {
-        const ok = get().startRecycler(row, col, 'pla');
         get().selectMachine(row, col, 'upgrade');
-        return ok ? { action: 'started_recycle' } : { action: 'selected_machine' };
+        return { action: 'selected_machine' };
       }
 
       get().selectMachine(row, col, 'orders');

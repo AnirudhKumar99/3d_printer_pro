@@ -56,7 +56,6 @@ export function InspectorDrawer() {
   const startPrintOrder = useGameStore((s) => s.startPrintOrder);
   const upgradeMachine = useGameStore((s) => s.upgradeMachine);
   const upgradeRecyclerTech = useGameStore((s) => s.upgradeRecyclerTech);
-  const startRecycler = useGameStore((s) => s.startRecycler);
   const collectMachine = useGameStore((s) => s.collectMachine);
 
   const [now, setNow] = useState(() => Date.now());
@@ -210,23 +209,14 @@ export function InspectorDrawer() {
           return (
             <>
               {status === 'idle' && (
-                <div className={`grid gap-1.5 ${petgUnlocked ? 'grid-cols-2' : 'grid-cols-1'}`}>
-                  <button
-                    type="button"
-                    onClick={() => startRecycler(machine.row, machine.col, 'pla')}
-                    className="py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-[11px] font-extrabold transition active:scale-[0.98]"
-                  >
-                    Load PLA ({RECYCLER_CYCLE_MS.pla / 1000}s)
-                  </button>
-                  {petgUnlocked && (
-                    <button
-                      type="button"
-                      onClick={() => startRecycler(machine.row, machine.col, 'petg')}
-                      className="py-2 rounded-xl bg-purple-500 hover:bg-purple-400 text-white text-[11px] font-extrabold transition active:scale-[0.98]"
-                    >
-                      Load PETG ({RECYCLER_CYCLE_MS.petg / 1000}s)
-                    </button>
-                  )}
+                <div className="rounded-xl bg-cyan-950/35 border border-cyan-500/35 px-2.5 py-2 text-[11px] text-cyan-200/90 leading-snug">
+                  Drag a <strong className="text-sky-300">PLA</strong>
+                  {petgUnlocked ? (
+                    <>
+                      {' '}or <strong className="text-purple-300">PETG</strong>
+                    </>
+                  ) : null}{' '}
+                  bag from the bottom tray over this Recycler to start.
                 </div>
               )}
               {status === 'ready' && (

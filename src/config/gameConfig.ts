@@ -36,6 +36,7 @@ export interface MachineConfig {
   type: MachineType;
   label: string;
   shortLabel: string;
+  description: string;
   costCoins: number;
   accentColor: string;
 }
@@ -50,6 +51,8 @@ export interface PrintOrderConfig {
   minPrinterLevel: number;
   /** Base value used to compute Quality Coin Tips on upgraded printers */
   rewardCoins: number;
+  /** Lower-value quick-sell price for clearing excess stock (contracts pay much more) */
+  quickSellCoins: number;
   accentColor: string;
   tagline: string;
 }
@@ -173,6 +176,7 @@ export const MACHINES: Record<MachineType, MachineConfig> = {
     type: 'recycler',
     label: 'Filament Recycler',
     shortLabel: 'Recycler',
+    description: 'Turns raw plastic bags into PLA (5s) or PETG (20s) filament.',
     costCoins: 50,
     accentColor: '#14b8a6',
   },
@@ -180,10 +184,13 @@ export const MACHINES: Record<MachineType, MachineConfig> = {
     type: 'printer',
     label: 'Basic 3D Printer',
     shortLabel: 'Printer',
+    description: 'Prints goods for contracts. Upgrade to Lv.2+ for PETG prints.',
     costCoins: 120,
     accentColor: '#f97316',
   },
 };
+
+export const BUILDABLE_MACHINE_TYPES: MachineType[] = ['recycler', 'printer'];
 
 export const PRINT_ORDERS: PrintOrderConfig[] = [
   {
@@ -195,6 +202,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     durationMs: 20_000,
     minPrinterLevel: 1,
     rewardCoins: 35,
+    quickSellCoins: 18,
     accentColor: '#38bdf8',
     tagline: 'Quick desk staple',
   },
@@ -207,6 +215,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     durationMs: 45_000,
     minPrinterLevel: 1,
     rewardCoins: 80,
+    quickSellCoins: 38,
     accentColor: '#34d399',
     tagline: 'Faceted succulent pot',
   },
@@ -219,6 +228,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     durationMs: 90_000,
     minPrinterLevel: 1,
     rewardCoins: 175,
+    quickSellCoins: 60,
     accentColor: '#a78bfa',
     tagline: 'High-margin bestseller',
   },
@@ -231,6 +241,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     durationMs: 45_000,
     minPrinterLevel: 2,
     rewardCoins: 115,
+    quickSellCoins: 62,
     accentColor: '#fbbf24',
     tagline: 'Heat-resistant PETG',
   },
@@ -243,6 +254,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     durationMs: 90_000,
     minPrinterLevel: 2,
     rewardCoins: 220,
+    quickSellCoins: 100,
     accentColor: '#c084fc',
     tagline: 'Tough FPV quad chassis',
   },
