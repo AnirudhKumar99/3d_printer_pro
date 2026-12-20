@@ -72,8 +72,42 @@ export interface ContractTemplate {
   requiresPetg?: boolean;
 }
 
-export const GRID_ROWS = 5;
-export const GRID_COLS = 5;
+export type GridSize = 5 | 7 | 9;
+
+export interface GridExpansionTier {
+  fromSize: GridSize;
+  toSize: GridSize;
+  addedTiles: number;
+  costCoins: number;
+  costGems: number;
+}
+
+export interface FacilityConfig {
+  tier: number;
+  name: string;
+  maxGridSize: number;
+  startingGridSize: GridSize;
+  expansions: GridExpansionTier[];
+}
+
+export const SAVE_VERSION = 2;
+
+export const FACILITIES: FacilityConfig[] = [
+  {
+    tier: 1,
+    name: 'Home Garage',
+    maxGridSize: 9,
+    startingGridSize: 5,
+    expansions: [
+      { fromSize: 5, toSize: 7, addedTiles: 24, costCoins: 400, costGems: 15 },
+      { fromSize: 7, toSize: 9, addedTiles: 32, costCoins: 1200, costGems: 40 },
+    ],
+  },
+];
+
+export const LEGACY_V1_GRID_SIZE = 5;
+export const GRID_ROWS = FACILITIES[0].maxGridSize;
+export const GRID_COLS = FACILITIES[0].maxGridSize;
 export const TILE_W = 128;
 export const TILE_H = 64;
 
@@ -160,9 +194,12 @@ export const STARTING_STATE = {
   rackLevel: 0,
   recyclerTechLevel: 1,
   petgUnlocked: false,
+  facilityTier: 1,
+  unlockedGridSize: 5 as GridSize,
+  // Centered inside the 9x9 Home Garage (unlocked 5x5 occupies rows 2..6, cols 2..6)
   placements: [
-    { row: 1, col: 1, type: 'recycler' as MachineType },
-    { row: 2, col: 2, type: 'printer' as MachineType },
+    { row: 3, col: 3, type: 'recycler' as MachineType },
+    { row: 4, col: 4, type: 'printer' as MachineType },
   ],
 } as const;
 
@@ -506,4 +543,41 @@ export function getRackUpgradeCost(rackLevel: number): number {
   const safe = Math.max(0, Math.floor(rackLevel));
   const raw = STORAGE_RACK_CONFIG.baseCostCoins * Math.pow(STORAGE_RACK_CONFIG.costGrowthFactor, safe);
   return Math.round(raw / 5) * 5;
+}
+
+export function getFacilityConfig(tier: number): FacilityConfig {
+  return FACILITIES.find((f) => f.tier === tier) ?? FACILITIES[0];
+}
+
+export function clampUnlockedGridSize(size: number | undefined): GridSize {
+  if (size === 9) return 9;
+  if (size === 7) return 7;
+  return 5;
+}
+
+export function getNextGarageExpansion(
+  facilityTier: number,
+  unlockedGridSize: GridSize,
+): GridExpansionTier | null {
+  const facility = getFacilityConfig(facilityTier);
+  return facility.expansions.find((e) => e.fromSize === unlockedGridSize) ?? null;
+}
+
+/**
+ * Returns true if (row, col) falls inside the centered unlocked square of size
+ * `unlockedGridSize` inside a facility grid of size `maxGridSize`.
+ */
+export function isTileUnlocked(
+  row: number,
+  col: number,
+  unlockedGridSize: number,
+  maxGridSize = GRID_ROWS,
+): boolean {
+  const pad = Math.floor((maxGridSize - unlockedGridSize) / 2);
+  return (
+    row >= pad &&
+    row < pad + unlockedGridSize &&
+    col >= pad &&
+    col < pad + unlockedGridSize
+  );
 }
