@@ -81,7 +81,8 @@ export function InspectorDrawer() {
 
   return (
     <aside
-      className="pointer-events-auto absolute top-[58px] right-3 bottom-[88px] z-30 w-[clamp(236px,26vw,310px)] bg-slate-900/96 backdrop-blur-lg border border-slate-700/90 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-drawer-in"
+      className="hud-side-panel pointer-events-auto absolute right-3 z-30 w-[clamp(236px,26vw,310px)] bg-slate-900/96 backdrop-blur-lg border border-slate-700/90 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-drawer-in"
+      style={{ right: 'max(0.75rem, env(safe-area-inset-right))' }}
       aria-label="Machine Inspector"
     >
       {/* Header (2 crisp rows so titles & coordinates never truncate) */}

@@ -5,6 +5,7 @@ import { BottomBar } from './components/BottomBar';
 import { BuildCatalogDrawer } from './components/BuildCatalogDrawer';
 import { InspectorDrawer } from './components/InspectorDrawer';
 import { OrderBoard } from './components/OrderBoard';
+import { RotateOverlay } from './components/RotateOverlay';
 import { StorageModal } from './components/StorageModal';
 import { TopHud } from './components/TopHud';
 import { useGameStore } from './store/gameStore';
@@ -70,9 +71,9 @@ export function App() {
   ]);
 
   return (
-    <main className="w-screen h-[100dvh] bg-slate-950 flex items-center justify-center overflow-hidden">
-      {/* 16:9 landscape frame centered on desktop; edge-to-edge on compact screens */}
-      <section className="relative w-full h-[100dvh] sm:w-[min(100vw,calc(100dvh*16/9))] sm:h-auto sm:aspect-[16/9] sm:max-h-[100dvh] bg-slate-900 overflow-hidden sm:rounded-2xl sm:border sm:border-slate-800 sm:shadow-[0_24px_80px_rgba(0,0,0,0.7)]">
+    <main className="w-[100dvw] h-[100dvh] bg-slate-950 flex items-center justify-center overflow-hidden">
+      {/* Full 100dvw x 100dvh on mobile/short landscape; centered 16:9 frame on desktop */}
+      <section className="game-shell relative bg-slate-900 overflow-hidden">
         <PhaserGame />
         <TopHud />
         <OrderBoard />
@@ -81,6 +82,7 @@ export function App() {
         <InspectorDrawer />
         <StorageModal />
       </section>
+      <RotateOverlay />
     </main>
   );
 }
