@@ -91,6 +91,25 @@
   animation: rotate-hint 2.4s cubic-bezier(0.45, 0, 0.55, 1) infinite;
 }
 
+@keyframes storage-pulse {
+  0%, 100% {
+    transform: scale(1);
+  }
+  25% {
+    transform: scale(1.1);
+  }
+  55% {
+    transform: scale(0.97);
+  }
+  80% {
+    transform: scale(1.04);
+  }
+}
+
+.animate-storage-pulse {
+  animation: storage-pulse 0.65s ease-out;
+}
+
 /* Safe area padding helpers for notched mobile screens */
 .safe-top {
   padding-top: max(0.65rem, env(safe-area-inset-top));

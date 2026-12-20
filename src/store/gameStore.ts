@@ -113,6 +113,9 @@ export interface PersistedGameState {
 
 export interface CollectResult {
   status: 'collected' | 'storage_full' | 'none';
+  collected?: boolean;
+  reason?: 'storage_full';
+  needed?: number;
   text?: string;
   color?: string;
 }
@@ -189,6 +192,7 @@ export interface GameState {
   movingMachineCoords: { row: number; col: number } | null;
   selectedMachineCoords: { row: number; col: number } | null;
   inspectorTab: InspectorTab;
+  storagePulseAt: number;
   pendingFeedback: FloatingFeedback[];
   lastSavedAt: number;
 }
@@ -295,6 +299,7 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
     movingMachineCoords: null,
     selectedMachineCoords: null,
     inspectorTab: 'orders',
+    storagePulseAt: 0,
     lastSavedAt: Date.now(),
   };
 }
@@ -564,6 +569,7 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       movingMachineCoords: null,
       selectedMachineCoords: null,
       inspectorTab: 'orders',
+      storagePulseAt: 0,
       lastSavedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
     };
   } catch {
@@ -1317,31 +1323,31 @@ export const useGameStore = create<GameStore>((set, get) => {
         const material: FilamentMaterial = isFilamentMaterial(job.material) ? job.material : 'pla';
         const meta = MATERIAL_META[material];
         const totalNow = getTotalFilament(state.filament);
-        const spaceLeft = state.maxFilament - totalNow;
-        if (spaceLeft <= 0) {
-          const pendingFeedback = queueFeedback(
-            state.pendingFeedback,
-            row,
-            col,
-            'Storage Full!',
-            '#f87171',
-          );
-          set({ pendingFeedback });
-          return { status: 'storage_full', text: 'Storage Full!', color: '#f87171' };
-        }
         const rawGain =
           job.rewardFilament ?? getRecyclerYieldForTech(state.recyclerTechLevel, material);
-        const actualGain = Math.min(rawGain, spaceLeft);
+
+        // Strictly prevent silent filament loss: block collection unless the FULL yield fits
+        if (totalNow + rawGain > state.maxFilament) {
+          const msg = `Rack Full! (Need ${rawGain}g)`;
+          const pendingFeedback = queueFeedback(state.pendingFeedback, row, col, msg, '#f87171');
+          set({ pendingFeedback, storagePulseAt: Date.now() });
+          return {
+            status: 'storage_full',
+            collected: false,
+            reason: 'storage_full',
+            needed: rawGain,
+            text: msg,
+            color: '#f87171',
+          };
+        }
+
         nextFilament = {
           ...state.filament,
-          [material]: (state.filament[material] ?? 0) + actualGain,
+          [material]: (state.filament[material] ?? 0) + rawGain,
         };
         feedback = {
-          text:
-            actualGain < rawGain
-              ? `+${actualGain}g ${meta.label} (Full)`
-              : `+${actualGain}g ${meta.label}`,
-          color: actualGain < rawGain ? '#fbbf24' : meta.color,
+          text: `+${rawGain}g ${meta.label}`,
+          color: meta.color,
         };
       } else {
         const orderId: OrderId = job.orderId && isOrderId(job.orderId) ? job.orderId : 'cable_clip';
@@ -1391,7 +1397,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         pendingFeedback,
         lastSavedAt: savedAt,
       });
-      return { status: 'collected', ...feedback };
+      return { status: 'collected', collected: true, ...feedback };
     },
 
     collectMachineById: (machineId) => {

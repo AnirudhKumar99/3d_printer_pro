@@ -6,6 +6,7 @@ import {
   MAX_MACHINE_LEVEL,
   TILE_H,
   TILE_W,
+  getRecyclerYieldForTech,
   getTotalFilament,
   isTileUnlocked,
   type FilamentMaterial,
@@ -590,7 +591,7 @@ export class PrintFarmScene extends Phaser.Scene {
   private trySweepCollectAt(worldX: number, worldY: number, now: number): void {
     const store = useGameStore.getState();
     if (store.buildMode || store.movingMachineCoords || store.draggingMaterial) return;
-    const storageFull = getTotalFilament(store.filament) >= store.maxFilament;
+    const totalNow = getTotalFilament(store.filament);
     const pickupHitRadius = Math.max(24, 34 * this.gridScale);
 
     const candidateIds = new Set<string>();
@@ -616,16 +617,21 @@ export class PrintFarmScene extends Phaser.Scene {
       const visual = this.machineVisuals.get(id);
       if (!visual) continue;
       const cell = store.grid[visual.row]?.[visual.col];
-      if (!cell || !isJobComplete(cell.job, now)) continue;
+      if (!cell || !cell.job || !isJobComplete(cell.job, now)) continue;
 
-      // Debounce "Storage Full!" once per blocked recycler per sweep
-      if (cell.type === 'recycler' && storageFull) {
-        if (this.sweepBlockedFullIds.has(id)) continue;
-        this.sweepBlockedFullIds.add(id);
-        this.popMachineBounce(id, 1.06);
-        store.collectMachineById(id);
-        this.sweepCollectedAny = true; // Suppress inspector drawer after sweep hits a machine
-        continue;
+      // Debounce "Rack Full! (Need Xg)" once per blocked recycler per sweep
+      if (cell.type === 'recycler') {
+        const mat: FilamentMaterial = cell.job.material === 'petg' ? 'petg' : 'pla';
+        const yieldAmt =
+          cell.job.rewardFilament ?? getRecyclerYieldForTech(store.recyclerTechLevel, mat);
+        if (totalNow + yieldAmt > store.maxFilament) {
+          if (this.sweepBlockedFullIds.has(id)) continue;
+          this.sweepBlockedFullIds.add(id);
+          this.popMachineBounce(id, 1.06);
+          store.collectMachineById(id);
+          this.sweepCollectedAny = true; // Suppress inspector drawer after sweep hits a machine
+          continue;
+        }
       }
 
       const res = store.collectMachineById(id);
@@ -1187,7 +1193,20 @@ export class PrintFarmScene extends Phaser.Scene {
       }
     }
 
-    const isBlockedFull = status === 'ready' && entity.type === 'recycler' && storageFull;
+    const recyclerState = useGameStore.getState();
+    const totalNow = getTotalFilament(recyclerState.filament);
+    const pendingYield =
+      entity.type === 'recycler' && entity.job
+        ? entity.job.rewardFilament ??
+          getRecyclerYieldForTech(
+            recyclerState.recyclerTechLevel,
+            entity.job.material === 'petg' ? 'petg' : 'pla',
+          )
+        : 0;
+    const isBlockedFull =
+      status === 'ready' &&
+      entity.type === 'recycler' &&
+      (storageFull || totalNow + pendingYield > recyclerState.maxFilament);
     v.fullTag.setVisible(isBlockedFull);
     if (isBlockedFull) {
       v.fullTag.setPosition(pos.x, v.pickup.y - 22 * this.gridScale);

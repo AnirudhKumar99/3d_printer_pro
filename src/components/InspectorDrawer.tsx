@@ -220,24 +220,29 @@ export function InspectorDrawer() {
                   bag from the bottom tray over this Recycler to start.
                 </div>
               )}
-              {status === 'ready' && (
-                <button
-                  type="button"
-                  onClick={() => collectMachine(machine.row, machine.col)}
-                  disabled={storageFull}
-                  className={`w-full py-2 rounded-xl text-xs font-extrabold transition active:scale-[0.98] ${
-                    storageFull
-                      ? 'bg-rose-950/70 text-rose-300 border border-rose-500/40 cursor-not-allowed'
-                      : activeMat === 'petg'
-                        ? 'bg-purple-500 hover:bg-purple-400 text-white'
-                        : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
-                  }`}
-                >
-                  {storageFull
-                    ? 'Storage Full — Free Space'
-                    : `Collect +${machine.job?.rewardFilament ?? (activeMat === 'petg' ? petgYield : plaYield)}g ${activeMat.toUpperCase()}`}
-                </button>
-              )}
+              {status === 'ready' && (() => {
+                const readyYield =
+                  machine.job?.rewardFilament ?? (activeMat === 'petg' ? petgYield : plaYield);
+                const wouldOverflow = totalFilament + readyYield > maxFilament;
+                return (
+                  <button
+                    type="button"
+                    onClick={() => collectMachine(machine.row, machine.col)}
+                    disabled={wouldOverflow}
+                    className={`w-full py-2 rounded-xl text-xs font-extrabold transition active:scale-[0.98] ${
+                      wouldOverflow
+                        ? 'bg-rose-950/70 text-rose-300 border border-rose-500/40 cursor-not-allowed'
+                        : activeMat === 'petg'
+                          ? 'bg-purple-500 hover:bg-purple-400 text-white'
+                          : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                    }`}
+                  >
+                    {wouldOverflow
+                      ? `Rack Full! (Need ${readyYield}g)`
+                      : `Collect +${readyYield}g ${activeMat.toUpperCase()}`}
+                  </button>
+                );
+              })()}
 
               {/* Global Stats Card */}
               <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-2.5 flex flex-col gap-1.5">

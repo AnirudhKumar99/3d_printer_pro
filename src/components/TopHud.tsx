@@ -43,10 +43,19 @@ export function TopHud() {
   const maxFilament = useGameStore((s) => s.maxFilament);
   const recyclerTechLevel = useGameStore((s) => s.recyclerTechLevel);
   const petgUnlocked = useGameStore((s) => s.petgUnlocked);
+  const storagePulseAt = useGameStore((s) => s.storagePulseAt);
   const openStorageModal = useGameStore((s) => s.openStorageModal);
   const upgradeRecyclerTech = useGameStore((s) => s.upgradeRecyclerTech);
   const unlockPetg = useGameStore((s) => s.unlockPetg);
   const resetGame = useGameStore((s) => s.resetGame);
+
+  const [isPulsing, setIsPulsing] = useState(false);
+  useEffect(() => {
+    if (!storagePulseAt) return;
+    setIsPulsing(true);
+    const t = window.setTimeout(() => setIsPulsing(false), 680);
+    return () => window.clearTimeout(t);
+  }, [storagePulseAt]);
 
   const [isFullscreen, setIsFullscreen] = useState(
     () => typeof document !== 'undefined' && Boolean(document.fullscreenElement),
@@ -115,6 +124,7 @@ export function TopHud() {
           type="button"
           onClick={() => openStorageModal('filaments')}
           className={`hud-pill flex items-center gap-1.5 backdrop-blur-md border rounded-full px-3 py-1 shadow-lg transition active:scale-95 whitespace-nowrap ${
+            isPulsing ? 'animate-storage-pulse ring-2 ring-rose-400/90 border-rose-400 text-rose-100 bg-rose-900/95' :
             isFull
               ? 'bg-rose-950/95 hover:bg-rose-900/95 border-rose-500/85 text-rose-200'
               : isNearFull
