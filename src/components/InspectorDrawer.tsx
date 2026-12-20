@@ -1,12 +1,16 @@
 import { useEffect, useState } from 'react';
 import {
-  AUTO_HOPPER_COST_GEMS,
   MAX_MACHINE_LEVEL,
+  MAX_RECYCLER_TECH_LEVEL,
   PRINT_ORDERS,
-  getNextUpgradeCost,
+  RECYCLER_CYCLE_MS,
+  clampMachineLevel,
+  getNextPrinterUpgradeCost,
+  getNextRecyclerTechCost,
   getOrderStatsForLevel,
   getPrinterLevelConfig,
-  getRecyclerLevelConfig,
+  getRecyclerYieldForTech,
+  getTotalFilament,
 } from '../config/gameConfig';
 import {
   formatDurationCompact,
@@ -14,25 +18,46 @@ import {
   getMachineStatus,
   useGameStore,
 } from '../store/gameStore';
-import { CoinIcon, GemIcon, PrinterIcon, RecyclerIcon, SpoolIcon } from './Icons';
+import {
+  CarMountIcon,
+  CoinIcon,
+  DroneFrameIcon,
+  PetgSpoolIcon,
+  PrinterIcon,
+  RecyclerIcon,
+  SpoolIcon,
+} from './Icons';
+
+function MoveIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <polyline points="5 9 2 12 5 15" />
+      <polyline points="9 5 12 2 15 5" />
+      <polyline points="15 19 12 22 9 19" />
+      <polyline points="19 9 22 12 19 15" />
+      <line x1="2" y1="12" x2="22" y2="12" />
+      <line x1="12" y1="2" x2="12" y2="22" />
+    </svg>
+  );
+}
 
 export function InspectorDrawer() {
   const selectedCoords = useGameStore((s) => s.selectedMachineCoords);
   const grid = useGameStore((s) => s.grid);
   const coins = useGameStore((s) => s.coins);
-  const gems = useGameStore((s) => s.gems);
   const filament = useGameStore((s) => s.filament);
   const maxFilament = useGameStore((s) => s.maxFilament);
+  const recyclerTechLevel = useGameStore((s) => s.recyclerTechLevel);
+  const petgUnlocked = useGameStore((s) => s.petgUnlocked);
   const inspectorTab = useGameStore((s) => s.inspectorTab);
   const setInspectorTab = useGameStore((s) => s.setInspectorTab);
   const closeInspector = useGameStore((s) => s.closeInspector);
+  const startMoveMode = useGameStore((s) => s.startMoveMode);
   const startPrintOrder = useGameStore((s) => s.startPrintOrder);
   const upgradeMachine = useGameStore((s) => s.upgradeMachine);
-  const unlockAutoHopper = useGameStore((s) => s.unlockAutoHopper);
-  const startRecycler = useGameStore((s) => s.startRecycler);
+  const upgradeRecyclerTech = useGameStore((s) => s.upgradeRecyclerTech);
   const collectMachine = useGameStore((s) => s.collectMachine);
 
-  // Local clock tick solely for live countdown display inside the drawer
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!selectedCoords) return;
@@ -46,45 +71,64 @@ export function InspectorDrawer() {
 
   const isRecycler = machine.type === 'recycler';
   const status = getMachineStatus(machine, now);
-  const isMaxLevel = machine.level >= MAX_MACHINE_LEVEL;
-  const upgradeCost = getNextUpgradeCost(machine.type, machine.level);
-  const canAffordUpgrade = upgradeCost !== null && coins >= upgradeCost;
-  const storageFull = filament >= maxFilament;
+  const printerLevel = clampMachineLevel(machine.level);
+  const isMaxPrinterLevel = printerLevel >= MAX_MACHINE_LEVEL;
+  const printerUpgradeCost = getNextPrinterUpgradeCost(printerLevel);
+  const canAffordPrinterUpgrade = printerUpgradeCost !== null && coins >= printerUpgradeCost;
+  const totalFilament = getTotalFilament(filament);
+  const storageFull = totalFilament >= maxFilament;
   const remainingMs = machine.job ? getJobRemainingMs(machine.job, now) : 0;
 
   return (
     <aside
-      className="pointer-events-auto absolute top-[58px] right-3 bottom-[88px] z-30 w-[min(324px,92vw)] bg-slate-900/96 backdrop-blur-lg border border-slate-700/90 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-drawer-in"
+      className="pointer-events-auto absolute top-[58px] right-3 bottom-[88px] z-30 w-[clamp(236px,26vw,310px)] bg-slate-900/96 backdrop-blur-lg border border-slate-700/90 rounded-2xl shadow-2xl flex flex-col overflow-hidden animate-drawer-in"
       aria-label="Machine Inspector"
     >
-      {/* Header */}
-      <div className="px-4 pt-4 pb-3 border-b border-slate-800 flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2.5 min-w-0">
-          {isRecycler ? (
-            <RecyclerIcon className="w-8 h-8 shrink-0" />
-          ) : (
-            <PrinterIcon className="w-8 h-8 shrink-0" />
-          )}
-          <div className="min-w-0">
-            <div className="flex items-center gap-1.5">
-              <h2 className="text-sm font-extrabold text-slate-100 truncate">
-                {isRecycler ? 'Filament Recycler' : 'Basic 3D Printer'}
-              </h2>
+      {/* Header (2 crisp rows so titles & coordinates never truncate) */}
+      <div className="px-3.5 pt-3 pb-2.5 border-b border-slate-800 flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {isRecycler ? (
+              <RecyclerIcon className="w-6 h-6 shrink-0" />
+            ) : (
+              <PrinterIcon className="w-6 h-6 shrink-0" />
+            )}
+            <h2 className="text-xs font-extrabold text-slate-100 truncate">
+              {isRecycler ? 'Filament Recycler' : 'Basic 3D Printer'}
+            </h2>
+          </div>
+
+          <button
+            type="button"
+            onClick={closeInspector}
+            className="w-6 h-6 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-sm font-bold active:scale-95 transition shrink-0"
+            aria-label="Close inspector"
+          >
+            ×
+          </button>
+        </div>
+
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-1.5 min-w-0">
+            {!isRecycler && (
               <span
-                className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md ${
-                  isMaxLevel
+                className={`text-[10px] font-extrabold px-1.5 py-0.5 rounded-md shrink-0 ${
+                  isMaxPrinterLevel
                     ? 'bg-amber-400 text-slate-950'
-                    : isRecycler
-                      ? 'bg-teal-500/20 text-teal-300 border border-teal-500/40'
-                      : 'bg-orange-500/20 text-orange-300 border border-orange-500/40'
+                    : 'bg-orange-500/20 text-orange-300 border border-orange-500/40'
                 }`}
               >
-                Lv.{machine.level}
+                Lv.{printerLevel}
               </span>
-            </div>
-            <p className="text-[11px] text-slate-400 mt-0.5 flex items-center gap-1.5">
-              <span>Tile ({machine.row}, {machine.col})</span>
-              <span>•</span>
+            )}
+            {isRecycler && (
+              <span className="text-[10px] font-extrabold px-1.5 py-0.5 rounded-md shrink-0 bg-teal-500/20 text-teal-300 border border-teal-500/40">
+                Global Lv.{recyclerTechLevel}
+              </span>
+            )}
+            <p className="text-[10px] text-slate-400 whitespace-nowrap truncate">
+              <span>({machine.row},{machine.col})</span>
+              <span className="mx-1">•</span>
               <span
                 className={
                   status === 'ready'
@@ -98,34 +142,35 @@ export function InspectorDrawer() {
               >
                 {status === 'ready'
                   ? storageFull && isRecycler
-                    ? 'Paused (Full)'
+                    ? 'Full'
                     : 'Ready!'
                   : status === 'working'
-                    ? `Running (${formatDurationCompact(remainingMs)})`
+                    ? `${(machine.job?.material ?? 'pla').toUpperCase()} ${formatDurationCompact(remainingMs)}`
                     : 'Idle'}
               </span>
             </p>
           </div>
-        </div>
 
-        <button
-          type="button"
-          onClick={closeInspector}
-          className="w-8 h-8 rounded-full bg-slate-800 hover:bg-slate-700 text-slate-300 flex items-center justify-center text-lg font-bold active:scale-95 transition shrink-0"
-          aria-label="Close inspector"
-        >
-          ×
-        </button>
+          <button
+            type="button"
+            onClick={() => startMoveMode(machine.row, machine.col)}
+            className="h-6 px-2 rounded-md bg-slate-800 hover:bg-sky-500/20 text-sky-300 border border-slate-700 hover:border-sky-400/60 flex items-center gap-1 text-[10px] font-extrabold active:scale-95 transition shrink-0"
+            title="Move machine to an empty tile"
+          >
+            <MoveIcon className="w-3 h-3" />
+            <span>Move</span>
+          </button>
+        </div>
       </div>
 
       {/* Tabs for 3D Printer */}
       {!isRecycler && (
-        <div className="px-4 pt-3 pb-1">
+        <div className="px-3.5 pt-2.5 pb-1">
           <div className="grid grid-cols-2 gap-1 bg-slate-950/70 p-1 rounded-xl border border-slate-800">
             <button
               type="button"
               onClick={() => setInspectorTab('orders')}
-              className={`py-1.5 rounded-lg text-xs font-extrabold transition ${
+              className={`py-1.5 rounded-lg text-[11px] font-extrabold transition ${
                 inspectorTab === 'orders'
                   ? 'bg-orange-500 text-slate-950 shadow'
                   : 'text-slate-400 hover:text-slate-200'
@@ -136,7 +181,7 @@ export function InspectorDrawer() {
             <button
               type="button"
               onClick={() => setInspectorTab('upgrade')}
-              className={`py-1.5 rounded-lg text-xs font-extrabold transition ${
+              className={`py-1.5 rounded-lg text-[11px] font-extrabold transition ${
                 inspectorTab === 'upgrade'
                   ? 'bg-orange-500 text-slate-950 shadow'
                   : 'text-slate-400 hover:text-slate-200'
@@ -149,24 +194,30 @@ export function InspectorDrawer() {
       )}
 
       {/* Scrollable Content */}
-      <div className="flex-1 overflow-y-auto px-4 py-3 flex flex-col gap-3">
+      <div className="flex-1 overflow-y-auto px-3.5 py-2.5 flex flex-col gap-2.5">
         {/* RECYCLER INSPECTOR */}
         {isRecycler && (() => {
-          const cur = getRecyclerLevelConfig(machine.level);
-          const next = isMaxLevel ? null : getRecyclerLevelConfig(machine.level + 1);
-          const canAffordHopper = gems >= AUTO_HOPPER_COST_GEMS;
+          const plaYield = getRecyclerYieldForTech(recyclerTechLevel, 'pla');
+          const petgYield = getRecyclerYieldForTech(recyclerTechLevel, 'petg');
+          const isTechMax = recyclerTechLevel >= MAX_RECYCLER_TECH_LEVEL;
+          const nextPla = isTechMax ? null : getRecyclerYieldForTech(recyclerTechLevel + 1, 'pla');
+          const nextPetg = isTechMax ? null : getRecyclerYieldForTech(recyclerTechLevel + 1, 'petg');
+          const techCost = getNextRecyclerTechCost(recyclerTechLevel);
+          const canAffordTech = techCost !== null && coins >= techCost;
+          const activeMat = machine.job?.material === 'petg' ? 'petg' : 'pla';
 
           return (
             <>
-              {/* Quick Action Pill */}
               {status === 'idle' && (
-                <button
-                  type="button"
-                  onClick={() => startRecycler(machine.row, machine.col)}
-                  className="w-full py-2 rounded-xl bg-teal-500 hover:bg-teal-400 text-slate-950 text-xs font-extrabold transition active:scale-[0.98]"
-                >
-                  Start Recycle Cycle ({formatDurationCompact(cur.cycleDurationMs)})
-                </button>
+                <div className="rounded-xl bg-cyan-950/35 border border-cyan-500/35 px-2.5 py-2 text-[11px] text-cyan-200/90 leading-snug">
+                  Drag a <strong className="text-sky-300">PLA</strong>
+                  {petgUnlocked ? (
+                    <>
+                      {' '}or <strong className="text-purple-300">PETG</strong>
+                    </>
+                  ) : null}{' '}
+                  bag from the bottom tray over this Recycler to start.
+                </div>
               )}
               {status === 'ready' && (
                 <button
@@ -176,117 +227,70 @@ export function InspectorDrawer() {
                   className={`w-full py-2 rounded-xl text-xs font-extrabold transition active:scale-[0.98] ${
                     storageFull
                       ? 'bg-rose-950/70 text-rose-300 border border-rose-500/40 cursor-not-allowed'
-                      : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
+                      : activeMat === 'petg'
+                        ? 'bg-purple-500 hover:bg-purple-400 text-white'
+                        : 'bg-emerald-500 hover:bg-emerald-400 text-slate-950'
                   }`}
                 >
                   {storageFull
-                    ? 'Storage Full — Free Space to Collect'
-                    : `Collect +${machine.job?.rewardFilament ?? cur.yieldFilament}g PLA`}
+                    ? 'Storage Full — Free Space'
+                    : `Collect +${machine.job?.rewardFilament ?? (activeMat === 'petg' ? petgYield : plaYield)}g ${activeMat.toUpperCase()}`}
                 </button>
               )}
 
-              {/* Stats Card */}
-              <div className="bg-slate-800/90 border border-slate-700/80 rounded-2xl p-3 flex flex-col gap-2">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
-                  Machine Stats
+              {/* Global Stats Card */}
+              <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-2.5 flex flex-col gap-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
+                  Global Recycler Stats
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300">Yield / Cycle</span>
+                  <span className="text-sky-300 font-semibold">PLA ({RECYCLER_CYCLE_MS.pla / 1000}s)</span>
                   <span className="font-extrabold text-sky-300 tabular-nums">
-                    {cur.yieldFilament}g
-                    {next && (
-                      <span className="text-emerald-400 ml-1">→ {next.yieldFilament}g</span>
-                    )}
+                    {plaYield}g
+                    {nextPla !== null && <span className="text-emerald-400 ml-1">→ {nextPla}g</span>}
                   </span>
                 </div>
-                <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300">Cycle Time</span>
-                  <span className="font-extrabold text-slate-100 tabular-nums">
-                    {(cur.cycleDurationMs / 1000).toFixed(1)}s
-                    {next && (
-                      <span className="text-emerald-400 ml-1">
-                        → {(next.cycleDurationMs / 1000).toFixed(1)}s
-                      </span>
-                    )}
-                  </span>
-                </div>
+                {petgUnlocked && (
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-purple-300 font-semibold">PETG ({RECYCLER_CYCLE_MS.petg / 1000}s)</span>
+                    <span className="font-extrabold text-purple-300 tabular-nums">
+                      {petgYield}g
+                      {nextPetg !== null && <span className="text-emerald-400 ml-1">→ {nextPetg}g</span>}
+                    </span>
+                  </div>
+                )}
               </div>
 
-              {/* Upgrade Button */}
-              <div className="bg-slate-800/90 border border-slate-700/80 rounded-2xl p-3 flex flex-col gap-2">
+              {/* Shortcut to Global Extruder Tech */}
+              <div className="bg-slate-800/90 border border-teal-500/35 rounded-xl p-2.5 flex flex-col gap-2">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-extrabold text-slate-100">
-                    {isMaxLevel ? 'Max Level Reached' : `Upgrade to Lv.${machine.level + 1}`}
+                  <span className="text-xs font-extrabold text-teal-200">
+                    Extruder Tech Lv.{recyclerTechLevel}
                   </span>
-                  <span className="text-[11px] font-semibold text-slate-400">
-                    Lv.{machine.level} / {MAX_MACHINE_LEVEL}
+                  <span className="text-[10px] font-semibold text-slate-400">
+                    {recyclerTechLevel}/{MAX_RECYCLER_TECH_LEVEL}
                   </span>
                 </div>
-
-                {!isMaxLevel && upgradeCost !== null && (
+                <p className="text-[10px] text-slate-400 leading-snug">
+                  Global upgrade in the Top Bar — boosts yield for <strong className="text-slate-200">all Recyclers</strong> across PLA &amp; PETG with locked cycle timers.
+                </p>
+                {!isTechMax && techCost !== null && (
                   <button
                     type="button"
-                    disabled={!canAffordUpgrade}
-                    onClick={() => upgradeMachine(machine.row, machine.col)}
-                    className={`w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-extrabold border transition active:scale-[0.98] ${
-                      canAffordUpgrade
+                    disabled={!canAffordTech}
+                    onClick={() => upgradeRecyclerTech()}
+                    className={`w-full flex items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-extrabold border transition active:scale-[0.98] ${
+                      canAffordTech
                         ? 'bg-teal-500 hover:bg-teal-400 text-slate-950 border-teal-300/80'
                         : 'bg-slate-900/80 text-slate-500 border-slate-700 cursor-not-allowed'
                     }`}
                   >
-                    <span>Upgrade</span>
-                    <span className={canAffordUpgrade ? 'text-slate-950' : 'text-rose-400'}>
-                      ({upgradeCost}
+                    <span>Upgrade Global Tech</span>
+                    <span className={canAffordTech ? 'text-slate-950' : 'text-rose-400'}>
+                      ({techCost}
                     </span>
                     <CoinIcon className="w-3.5 h-3.5" />
-                    <span className={canAffordUpgrade ? 'text-slate-950' : 'text-rose-400'}>)</span>
-                  </button>
-                )}
-              </div>
-
-              {/* Auto-Hopper Unlock Card (Gem Sink) */}
-              <div className="bg-slate-800/90 border border-cyan-500/35 rounded-2xl p-3 flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className={`w-2 h-2 rounded-full ${
-                        machine.autoHopper
-                          ? 'bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.85)]'
-                          : 'bg-slate-600'
-                      }`}
-                    />
-                    <span className="text-xs font-extrabold text-cyan-200">Auto-Hopper</span>
-                  </div>
-                  <span className="text-[10px] font-bold uppercase tracking-wider text-cyan-300/80">
-                    {machine.autoHopper ? 'Active' : 'Automation'}
-                  </span>
-                </div>
-
-                <p className="text-[11px] text-slate-400 leading-relaxed">
-                  {machine.autoHopper
-                    ? storageFull
-                      ? 'Paused at 100% because filament storage is full. Auto-resumes once space frees up.'
-                      : 'Auto-collects finished PLA and restarts cycles automatically.'
-                    : 'Automatically collects finished filament and restarts the next cycle whenever storage has room.'}
-                </p>
-
-                {!machine.autoHopper && (
-                  <button
-                    type="button"
-                    disabled={!canAffordHopper}
-                    onClick={() => unlockAutoHopper(machine.row, machine.col)}
-                    className={`w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-extrabold border transition active:scale-[0.98] ${
-                      canAffordHopper
-                        ? 'bg-cyan-400 hover:bg-cyan-300 text-slate-950 border-cyan-200'
-                        : 'bg-slate-900/80 text-slate-500 border-slate-700 cursor-not-allowed'
-                    }`}
-                  >
-                    <span>Unlock Auto-Hopper</span>
-                    <span className={canAffordHopper ? 'text-slate-950' : 'text-rose-400'}>
-                      ({AUTO_HOPPER_COST_GEMS}
-                    </span>
-                    <GemIcon className="w-3.5 h-3.5" />
-                    <span className={canAffordHopper ? 'text-slate-950' : 'text-rose-400'}>)</span>
+                    <span className={canAffordTech ? 'text-slate-950' : 'text-rose-400'}>)</span>
                   </button>
                 )}
               </div>
@@ -297,14 +301,13 @@ export function InspectorDrawer() {
         {/* PRINTER — PRINT ORDERS TAB */}
         {!isRecycler && inspectorTab === 'orders' && (
           <>
-            <div className="flex items-center justify-between text-xs px-1">
-              <span className="text-slate-400 font-semibold">Filament Stock</span>
-              <span
-                className={`font-extrabold tabular-nums ${
-                  storageFull ? 'text-amber-300' : 'text-sky-300'
-                }`}
-              >
-                {filament}g / {maxFilament}g
+            <div className="flex items-center justify-between text-[10px] px-0.5 font-semibold">
+              <span className="text-slate-400">Prints to stock</span>
+              <span className="tabular-nums flex items-center gap-1.5">
+                <span className="text-sky-300">{filament.pla}g PLA</span>
+                {petgUnlocked && (
+                  <span className="text-purple-300">{filament.petg}g PETG</span>
+                )}
               </span>
             </div>
 
@@ -312,27 +315,30 @@ export function InspectorDrawer() {
               <button
                 type="button"
                 onClick={() => collectMachine(machine.row, machine.col)}
-                className="w-full py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition active:scale-[0.98]"
+                className="w-full py-2 rounded-xl bg-amber-400 hover:bg-amber-300 text-slate-950 text-xs font-extrabold transition active:scale-[0.98]"
               >
-                Collect Finished Print (+{machine.job?.rewardCoins ?? 0}c +{machine.job?.rewardGems ?? 0}◆)
+                Collect to Stock
+                {(machine.job?.tipCoins ?? 0) > 0 ? ` (+${machine.job?.tipCoins}c Tip)` : ''}
               </button>
             )}
 
             {status === 'working' && (
-              <div className="bg-slate-800/90 border border-orange-500/35 rounded-2xl p-3 text-xs text-slate-300">
-                Printer is currently busy. Finish current print in{' '}
+              <div className="bg-slate-800/90 border border-orange-500/35 rounded-xl p-2.5 text-[11px] text-slate-300">
+                Printing finishes in{' '}
                 <span className="font-extrabold text-amber-300 tabular-nums">
                   {formatDurationCompact(remainingMs)}
-                </span>{' '}
-                before starting a new order.
+                </span>
+                .
               </div>
             )}
 
-            <div className="flex flex-col gap-2">
-              {PRINT_ORDERS.map((order) => {
-                const scaled = getOrderStatsForLevel(order, machine.level);
-                const missingFilament = filament < order.filamentCost;
-                const canStart = status === 'idle' && !missingFilament;
+            <div className="flex flex-col gap-1.5">
+              {PRINT_ORDERS.filter((o) => petgUnlocked || o.material === 'pla').map((order) => {
+                const scaled = getOrderStatsForLevel(order, printerLevel);
+                const levelLocked = printerLevel < order.minPrinterLevel;
+                const stockForMat = filament[order.material] ?? 0;
+                const missingFilament = stockForMat < order.filamentCost;
+                const canStart = status === 'idle' && !levelLocked && !missingFilament;
 
                 return (
                   <button
@@ -340,49 +346,72 @@ export function InspectorDrawer() {
                     type="button"
                     disabled={!canStart}
                     onClick={() => startPrintOrder(machine.row, machine.col, order.id)}
-                    className={`w-full flex items-center justify-between gap-2.5 p-3 rounded-2xl border text-left transition active:scale-[0.98] ${
+                    className={`w-full flex items-center justify-between gap-2 p-2.5 rounded-xl border text-left transition active:scale-[0.98] ${
                       canStart
-                        ? 'bg-slate-800 hover:bg-slate-700/90 border-slate-600/80'
+                        ? order.material === 'petg'
+                          ? 'bg-purple-950/35 hover:bg-purple-900/45 border-purple-500/50'
+                          : 'bg-slate-800 hover:bg-slate-700/90 border-slate-600/80'
                         : 'bg-slate-800/75 border-slate-800 cursor-not-allowed'
                     }`}
                   >
                     <div className="min-w-0">
-                      <div className="flex items-center gap-2">
+                      <div className="flex items-center gap-1.5">
+                        {order.id === 'car_phone_mount' ? (
+                          <CarMountIcon className="w-4 h-4 shrink-0" />
+                        ) : order.id === 'drone_frame' ? (
+                          <DroneFrameIcon className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <span
+                            className="w-2 h-2 rounded-full shrink-0"
+                            style={{ backgroundColor: order.accentColor }}
+                          />
+                        )}
                         <span
-                          className="w-2.5 h-2.5 rounded-full shrink-0"
-                          style={{ backgroundColor: order.accentColor }}
-                        />
-                        <span
-                          className={`text-sm font-extrabold truncate ${
+                          className={`text-xs font-extrabold truncate ${
                             canStart ? 'text-slate-100' : 'text-slate-400'
                           }`}
                         >
                           {order.name}
                         </span>
                       </div>
-                      <div className="flex items-center gap-2 mt-1.5 text-xs font-semibold">
-                        <span
-                          className={`inline-flex items-center gap-1 tabular-nums ${
-                            missingFilament ? 'text-rose-400' : 'text-sky-300'
-                          }`}
-                        >
-                          <SpoolIcon className="w-3.5 h-3.5" />
-                          {order.filamentCost}g
-                        </span>
-                        <span className="text-slate-600">•</span>
-                        <span className={canStart ? 'text-slate-300' : 'text-slate-500'}>
-                          {formatDurationCompact(scaled.durationMs)}
-                        </span>
-                      </div>
+
+                      {levelLocked ? (
+                        <div className="mt-1 inline-block text-[10px] font-extrabold text-amber-300 bg-amber-950/70 border border-amber-500/40 rounded px-1.5 py-0.5">
+                          Requires Printer Lv.{order.minPrinterLevel}
+                        </div>
+                      ) : (
+                        <div className="flex items-center gap-2 mt-1 text-[11px] font-semibold">
+                          <span
+                            className={`inline-flex items-center gap-0.5 tabular-nums ${
+                              missingFilament
+                                ? 'text-rose-400'
+                                : order.material === 'petg'
+                                  ? 'text-purple-300'
+                                  : 'text-sky-300'
+                            }`}
+                          >
+                            {order.material === 'petg' ? (
+                              <PetgSpoolIcon className="w-3 h-3" />
+                            ) : (
+                              <SpoolIcon className="w-3 h-3" />
+                            )}
+                            {order.filamentCost}g {order.material.toUpperCase()}
+                          </span>
+                          <span className="text-slate-600">•</span>
+                          <span className={canStart ? 'text-slate-300' : 'text-slate-500'}>
+                            {formatDurationCompact(scaled.durationMs)}
+                          </span>
+                        </div>
+                      )}
                     </div>
 
-                    <div className={`shrink-0 flex flex-col items-end gap-1 ${canStart ? '' : 'opacity-60'}`}>
-                      <span className="inline-flex items-center gap-1 text-xs font-extrabold text-amber-300">
-                        <CoinIcon className="w-3.5 h-3.5" />+{scaled.rewardCoins}
-                      </span>
-                      <span className="inline-flex items-center gap-1 text-xs font-extrabold text-cyan-300">
-                        <GemIcon className="w-3.5 h-3.5" />+{scaled.rewardGems}
-                      </span>
+                    <div className={`shrink-0 flex flex-col items-end gap-0.5 ${canStart ? '' : 'opacity-60'}`}>
+                      <span className="text-[11px] font-extrabold text-slate-200">+1 Stock</span>
+                      {scaled.tipCoins > 0 && !levelLocked && (
+                        <span className="inline-flex items-center gap-0.5 text-[10px] font-extrabold text-amber-300">
+                          <CoinIcon className="w-3 h-3" />+{scaled.tipCoins} tip
+                        </span>
+                      )}
                     </div>
                   </button>
                 );
@@ -393,17 +422,17 @@ export function InspectorDrawer() {
 
         {/* PRINTER — UPGRADE TAB */}
         {!isRecycler && inspectorTab === 'upgrade' && (() => {
-          const cur = getPrinterLevelConfig(machine.level);
-          const next = isMaxLevel ? null : getPrinterLevelConfig(machine.level + 1);
+          const cur = getPrinterLevelConfig(printerLevel);
+          const next = isMaxPrinterLevel ? null : getPrinterLevelConfig(printerLevel + 1);
           const curSpeedPct = Math.round((1 - cur.durationMultiplier) * 100);
           const nextSpeedPct = next ? Math.round((1 - next.durationMultiplier) * 100) : null;
-          const curCoinPct = Math.round((cur.coinMultiplier - 1) * 100);
-          const nextCoinPct = next ? Math.round((next.coinMultiplier - 1) * 100) : null;
+          const curTipPct = Math.round((cur.coinMultiplier - 1) * 100);
+          const nextTipPct = next ? Math.round((next.coinMultiplier - 1) * 100) : null;
 
           return (
             <>
-              <div className="bg-slate-800/90 border border-slate-700/80 rounded-2xl p-3 flex flex-col gap-2">
-                <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+              <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-2.5 flex flex-col gap-1.5">
+                <div className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                   Printer Performance
                 </div>
                 <div className="flex items-center justify-between text-xs">
@@ -416,46 +445,52 @@ export function InspectorDrawer() {
                   </span>
                 </div>
                 <div className="flex items-center justify-between text-xs">
-                  <span className="text-slate-300">Coin Payout Bonus</span>
+                  <span className="text-slate-300">Quality Coin Tip</span>
                   <span className="font-extrabold text-amber-300 tabular-nums">
-                    +{curCoinPct}%
-                    {nextCoinPct !== null && (
-                      <span className="text-emerald-400 ml-1">→ +{nextCoinPct}%</span>
+                    +{curTipPct}%
+                    {nextTipPct !== null && (
+                      <span className="text-emerald-400 ml-1">→ +{nextTipPct}%</span>
                     )}
                   </span>
                 </div>
-                <p className="text-[11px] text-slate-400 pt-1">
-                  Each level cuts print time by 15% and boosts Coin payout by 20%.
+                <div className="flex items-center justify-between text-xs">
+                  <span className="text-slate-300">PETG Capability</span>
+                  <span className={`font-extrabold ${printerLevel >= 2 ? 'text-purple-300' : 'text-amber-300'}`}>
+                    {printerLevel >= 2 ? 'Unlocked' : 'Lv.2 Required'}
+                  </span>
+                </div>
+                <p className="text-[10px] text-slate-400 leading-snug pt-0.5">
+                  Lv.2+ printers unlock <strong className="text-purple-300">PETG prints</strong>, cut print time by 15%/level, and pay an instant Quality Coin Tip on collection.
                 </p>
               </div>
 
-              <div className="bg-slate-800/90 border border-slate-700/80 rounded-2xl p-3 flex flex-col gap-2">
+              <div className="bg-slate-800/90 border border-slate-700/80 rounded-xl p-2.5 flex flex-col gap-2">
                 <div className="flex items-center justify-between">
                   <span className="text-xs font-extrabold text-slate-100">
-                    {isMaxLevel ? 'Max Level Reached' : `Upgrade to Lv.${machine.level + 1}`}
+                    {isMaxPrinterLevel ? 'Max Level Reached' : `Upgrade to Lv.${printerLevel + 1}`}
                   </span>
-                  <span className="text-[11px] font-semibold text-slate-400">
-                    Lv.{machine.level} / {MAX_MACHINE_LEVEL}
+                  <span className="text-[10px] font-semibold text-slate-400">
+                    {printerLevel}/{MAX_MACHINE_LEVEL}
                   </span>
                 </div>
 
-                {!isMaxLevel && upgradeCost !== null && (
+                {!isMaxPrinterLevel && printerUpgradeCost !== null && (
                   <button
                     type="button"
-                    disabled={!canAffordUpgrade}
+                    disabled={!canAffordPrinterUpgrade}
                     onClick={() => upgradeMachine(machine.row, machine.col)}
-                    className={`w-full flex items-center justify-center gap-1.5 py-2.5 rounded-xl text-xs font-extrabold border transition active:scale-[0.98] ${
-                      canAffordUpgrade
+                    className={`w-full flex items-center justify-center gap-1 py-2 rounded-xl text-xs font-extrabold border transition active:scale-[0.98] ${
+                      canAffordPrinterUpgrade
                         ? 'bg-orange-500 hover:bg-orange-400 text-slate-950 border-orange-300/80'
                         : 'bg-slate-900/80 text-slate-500 border-slate-700 cursor-not-allowed'
                     }`}
                   >
                     <span>Upgrade</span>
-                    <span className={canAffordUpgrade ? 'text-slate-950' : 'text-rose-400'}>
-                      ({upgradeCost}
+                    <span className={canAffordPrinterUpgrade ? 'text-slate-950' : 'text-rose-400'}>
+                      ({printerUpgradeCost}
                     </span>
                     <CoinIcon className="w-3.5 h-3.5" />
-                    <span className={canAffordUpgrade ? 'text-slate-950' : 'text-rose-400'}>)</span>
+                    <span className={canAffordPrinterUpgrade ? 'text-slate-950' : 'text-rose-400'}>)</span>
                   </button>
                 )}
               </div>

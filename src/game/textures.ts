@@ -9,9 +9,14 @@ export const TEXTURE_KEYS = {
   recycler: 'machine_recycler',
   printer: 'machine_printer',
   spool: 'icon_spool',
+  spoolPetg: 'icon_spool_petg',
+  bagPla: 'bag_pla',
+  bagPetg: 'bag_petg',
   coin: 'icon_coin',
   gem: 'icon_gem',
   finishedPrint: 'icon_finished_print',
+  carMount: 'icon_car_mount',
+  droneFrame: 'icon_drone_frame',
   spark: 'fx_spark',
 } as const;
 
@@ -100,10 +105,8 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     fillPoly(g, [[64, 0], [128, 32], [64, 64], [0, 32]], 0x94a3b8);
     fillPoly(g, [[64, 0], [128, 32], [124, 32], [64, 2], [4, 32], [0, 32]], 0xf8fafc);
     fillPoly(g, [[64, 2], [124, 32], [64, 62], [4, 32]], 0xe2e8f0);
-    // Subtle low-poly left/right split shading
     fillPoly(g, [[64, 2], [64, 62], [4, 32]], 0xdde5ee);
     fillPoly(g, [[64, 2], [124, 32], [64, 62]], 0xe8eef5);
-    // Inner garage expansion joint bevel
     strokePoly(g, [[64, 9], [110, 32], [64, 55], [18, 32]], 0xcbd5e1, 1.0, 0.9);
     drawLine(g, 64, 2, 4, 32, 0xf8fafc, 1.2, 0.9);
     drawLine(g, 64, 2, 124, 32, 0xf1f5f9, 1.0, 0.8);
@@ -111,57 +114,44 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     drawLine(g, 124, 32, 64, 62, 0x94a3b8, 1.2, 0.9);
   });
 
-  // 2. Build-mode Highlight Tile (128x64)
+  // 2. Build/Move Highlight Tile (128x64)
   bakeTexture(scene, TEXTURE_KEYS.floorHighlight, 128, 64, (g) => {
     fillPoly(g, [[64, 2], [124, 32], [64, 62], [4, 32]], 0x10b981, 0.42);
     strokePoly(g, [[64, 2], [124, 32], [64, 62], [4, 32]], 0x6ee7b7, 2.2, 0.95);
     fillPoly(g, [[64, 10], [108, 32], [64, 54], [20, 32]], 0x34d399, 0.28);
     strokePoly(g, [[64, 10], [108, 32], [64, 54], [20, 32]], 0xa7f3d0, 1.2, 0.7);
-    // Centered "+" placement glyph
     drawLine(g, 56, 32, 72, 32, 0xecfdf5, 2.8, 0.95);
     drawLine(g, 64, 26, 64, 38, 0xecfdf5, 2.8, 0.95);
   });
 
   // 3. Filament Recycler Machine (128x112, ground diamond center at 64,80)
   bakeTexture(scene, TEXTURE_KEYS.recycler, 128, 112, (g) => {
-    // Ground contact shadow
     fillPoly(g, [[64, 60], [106, 81], [64, 102], [22, 81]], 0x0f172a, 0.22);
-    // Base plinth
     fillPoly(g, [[26, 70], [64, 89], [64, 98], [26, 79]], 0x334155);
     fillPoly(g, [[64, 89], [102, 70], [102, 79], [64, 98]], 0x1e293b);
     fillPoly(g, [[64, 51], [102, 70], [64, 89], [26, 70]], 0x475569);
-    // Rubber feet bevel accents
     fillPoly(g, [[30, 79], [38, 83], [38, 85], [30, 81]], 0x0f172a);
     fillPoly(g, [[90, 79], [98, 75], [98, 77], [90, 81]], 0x0f172a);
     fillPoly(g, [[60, 95], [68, 95], [68, 97], [60, 97]], 0x0f172a);
-    // Lower hopper body (teal/emerald)
     fillPoly(g, [[31, 46], [64, 62], [64, 85], [31, 69]], 0x0d9488);
     fillPoly(g, [[64, 62], [97, 46], [97, 69], [64, 85]], 0x0f766e);
-    // Low-poly diagonal bevel facets
     fillPoly(g, [[31, 46], [64, 62], [48, 77]], 0x14b8a6);
     fillPoly(g, [[64, 62], [97, 46], [80, 77]], 0x115e59);
-    // Upper flared hopper collar
     fillPoly(g, [[24, 30], [64, 50], [64, 62], [31, 46]], 0x2dd4bf);
     fillPoly(g, [[64, 50], [104, 30], [97, 46], [64, 62]], 0x0f766e);
-    // Top rim
     fillPoly(g, [[64, 10], [104, 30], [64, 50], [24, 30]], 0x5eead4);
-    // Dark recessed intake chute
     fillPoly(g, [[64, 16], [92, 30], [64, 44], [36, 30]], 0x0f172a);
     fillPoly(g, [[64, 16], [92, 30], [80, 36], [64, 28]], 0x1e293b);
     fillPoly(g, [[64, 16], [36, 30], [48, 36], [64, 28]], 0x334155);
-    // Grinder blades / ridges
     drawLine(g, 52, 31, 64, 25, 0x475569, 1.8);
     drawLine(g, 58, 35, 70, 29, 0x64748b, 1.8);
     drawLine(g, 64, 38, 76, 32, 0x475569, 1.8);
-    // Front-left status screen
     fillPoly(g, [[38, 56], [52, 63], [52, 71], [38, 64]], 0x0f172a);
     fillPoly(g, [[40, 58], [50, 63], [50, 66], [40, 61]], 0x34d399);
     fillPoly(g, [[40, 63], [46, 66], [46, 68], [40, 65]], 0x22d3ee);
-    // Right-side extrusion port
     fillPoly(g, [[76, 65], [89, 59], [89, 68], [76, 74]], 0x1e293b);
     fillPoly(g, [[79, 67], [86, 64], [86, 70], [79, 73]], 0x06b6d4);
     fillPoly(g, [[80, 66], [85, 64], [85, 66], [80, 68]], 0x67e8f9);
-    // Rim highlights & center emblem stripe
     drawLine(g, 24, 30, 64, 50, 0x99f6e4, 1.2);
     drawLine(g, 64, 50, 104, 30, 0x2dd4bf, 1.2);
     drawLine(g, 64, 50, 64, 85, 0x5eead4, 0.9, 0.55);
@@ -170,84 +160,65 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
 
   // 4. Basic 3D Printer (128x124, ground diamond center at 64,92)
   bakeTexture(scene, TEXTURE_KEYS.printer, 128, 124, (g) => {
-    // Contact shadow
     fillPoly(g, [[64, 70], [108, 92], [64, 114], [20, 92]], 0x0f172a, 0.22);
-    // Base electronics chassis
     fillPoly(g, [[26, 76], [64, 95], [64, 109], [26, 90]], 0x334155);
     fillPoly(g, [[64, 95], [102, 76], [102, 90], [64, 109]], 0x1e293b);
     fillPoly(g, [[64, 57], [102, 76], [64, 95], [26, 76]], 0x475569);
-    // Orange trim skirt
     fillPoly(g, [[26, 86], [64, 105], [64, 109], [26, 90]], 0xf97316);
     fillPoly(g, [[64, 105], [102, 86], [102, 90], [64, 109]], 0xc2410c);
-    // Control LCD & dial
     fillPoly(g, [[35, 83], [50, 90], [50, 97], [35, 90]], 0x0f172a);
     fillPoly(g, [[37, 85], [48, 90], [48, 93], [37, 88]], 0x38bdf8);
     fillPoly(g, [[76, 94], [82, 91], [82, 95], [76, 98]], 0xfb923c);
-    // Heated build plate
     fillPoly(g, [[64, 62], [91, 75], [64, 88], [37, 75]], 0x0f172a);
     fillPoly(g, [[64, 64], [88, 75], [64, 86], [40, 75]], 0x1e293b);
     drawLine(g, 52, 69, 76, 81, 0x334155, 0.9);
     drawLine(g, 76, 69, 52, 81, 0x334155, 0.9);
     fillPoly(g, [[64, 62], [68, 64], [64, 66], [60, 64]], 0xfb923c);
     fillPoly(g, [[64, 84], [68, 86], [64, 88], [60, 86]], 0xf97316);
-    // Back-top rails
     fillPoly(g, [[32, 24], [64, 8], [64, 15], [32, 31]], 0x475569);
     fillPoly(g, [[64, 8], [96, 24], [96, 31], [64, 15]], 0x334155);
-    // Rear vertical pillar
     fillPoly(g, [[60, 12], [64, 14], [64, 60], [60, 58]], 0x1e293b);
     fillPoly(g, [[64, 14], [68, 12], [68, 58], [64, 60]], 0x0f172a);
-    // Left gantry pillar
     fillPoly(g, [[29, 25], [35, 28], [35, 76], [29, 73]], 0x475569);
     fillPoly(g, [[35, 28], [39, 26], [39, 74], [35, 76]], 0x1e293b);
     fillPoly(g, [[29, 32], [32, 34], [32, 68], [29, 66]], 0xf97316);
-    // Right gantry pillar
     fillPoly(g, [[89, 26], [93, 28], [93, 76], [89, 74]], 0x334155);
     fillPoly(g, [[93, 28], [99, 25], [99, 73], [93, 76]], 0x1e293b);
     fillPoly(g, [[96, 32], [99, 31], [99, 66], [96, 67]], 0xea580c);
-    // Side filament spool bracket & spool
     fillPoly(g, [[24, 49], [30, 46], [30, 51], [24, 54]], 0x334155);
     fillPoly(g, [[16, 46], [24, 42], [28, 49], [20, 53]], 0x0284c7);
     fillPoly(g, [[20, 53], [28, 49], [28, 57], [20, 61]], 0x06b6d4);
     fillPoly(g, [[16, 46], [20, 53], [20, 61], [16, 54]], 0x38bdf8);
-    // X-axis steel rail
     fillPoly(g, [[34, 44], [94, 44], [94, 49], [34, 49]], 0x94a3b8);
     fillPoly(g, [[34, 44], [94, 44], [94, 46], [34, 46]], 0xf1f5f9);
-    // Print head / extruder block
     fillPoly(g, [[55, 37], [64, 41], [64, 54], [55, 50]], 0xf97316);
     fillPoly(g, [[64, 41], [73, 37], [73, 50], [64, 54]], 0xc2410c);
     fillPoly(g, [[64, 32], [73, 37], [64, 41], [55, 37]], 0xfb923c);
     fillPoly(g, [[57, 42], [62, 44], [62, 48], [57, 46]], 0x1e293b);
-    // Brass nozzle cone
     fillPoly(g, [[61, 52], [67, 52], [64, 60]], 0xfbbf24);
     fillPoly(g, [[64, 52], [67, 52], [64, 60]], 0xd97706);
-    // Orange crown rail strips
     fillPoly(g, [[29, 25], [64, 8], [67, 10], [35, 28]], 0xfb923c);
     fillPoly(g, [[64, 8], [99, 25], [93, 28], [61, 10]], 0xf97316);
-    // Edge highlights
     drawLine(g, 29, 25, 64, 8, 0xfed7aa, 1.2);
     drawLine(g, 64, 8, 99, 25, 0xfdba74, 1.0);
     drawLine(g, 26, 76, 64, 95, 0x64748b, 1.0);
     drawLine(g, 64, 95, 102, 76, 0x475569, 1.0);
   });
 
-  // 5. Filament Spool Icon (64x64)
+  // 5. PLA Filament Spool Icon (64x64)
   bakeTexture(scene, TEXTURE_KEYS.spool, 64, 64, (g) => {
     fillPoly(g, [[32, 44], [54, 53], [32, 60], [10, 53]], 0x0f172a, 0.18);
-    // Bottom flange
     fillPoly(g, [[10, 42], [21, 51], [43, 51], [54, 42], [54, 46], [43, 55], [21, 55], [10, 46]], 0x1e293b);
     fillPoly(g, [[10, 42], [21, 33], [43, 33], [54, 42], [43, 51], [21, 51]], 0x475569);
-    // Cyan wound filament cylinder
     fillPoly(g, [[14, 24], [23, 31], [23, 45], [14, 38]], 0x38bdf8);
     fillPoly(g, [[23, 31], [41, 31], [41, 45], [23, 45]], 0x06b6d4);
     fillPoly(g, [[41, 31], [50, 24], [50, 38], [41, 45]], 0x0284c7);
-    // Strand ridges
     drawLine(g, 15, 29, 23, 35, 0xbae6fd, 1.0, 0.7);
     drawLine(g, 23, 35, 41, 35, 0x67e8f9, 1.0, 0.7);
     drawLine(g, 41, 35, 49, 29, 0x38bdf8, 1.0, 0.6);
     drawLine(g, 15, 34, 23, 40, 0x7dd3fc, 1.0, 0.7);
     drawLine(g, 23, 40, 41, 40, 0x22d3ee, 1.0, 0.7);
     drawLine(g, 41, 40, 49, 34, 0x0ea5e9, 1.0, 0.6);
-    // Top flange
     fillPoly(g, [[10, 21], [21, 30], [43, 30], [54, 21], [54, 25], [43, 34], [21, 34], [10, 25]], 0x334155);
     fillPoly(g, [[10, 21], [21, 12], [43, 12], [54, 21], [43, 30], [21, 30]], 0x64748b);
     fillPoly(g, [[23, 21], [28, 17], [36, 17], [41, 21], [36, 25], [28, 25]], 0x0f172a);
@@ -256,7 +227,74 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     drawLine(g, 21, 12, 43, 12, 0xe2e8f0, 1.1, 0.8);
   });
 
-  // 6. Coin Icon (64x64)
+  // 6. PETG Filament Spool Icon (amber/purple, 64x64)
+  bakeTexture(scene, TEXTURE_KEYS.spoolPetg, 64, 64, (g) => {
+    fillPoly(g, [[32, 44], [54, 53], [32, 60], [10, 53]], 0x0f172a, 0.18);
+    fillPoly(g, [[10, 42], [21, 51], [43, 51], [54, 42], [54, 46], [43, 55], [21, 55], [10, 46]], 0x1e293b);
+    fillPoly(g, [[10, 42], [21, 33], [43, 33], [54, 42], [43, 51], [21, 51]], 0x475569);
+    fillPoly(g, [[14, 24], [23, 31], [23, 45], [14, 38]], 0xc084fc);
+    fillPoly(g, [[23, 31], [41, 31], [41, 45], [23, 45]], 0x9333ea);
+    fillPoly(g, [[41, 31], [50, 24], [50, 38], [41, 45]], 0x6b21a8);
+    drawLine(g, 15, 29, 23, 35, 0xfde68a, 1.1, 0.85);
+    drawLine(g, 23, 35, 41, 35, 0xfbbf24, 1.1, 0.85);
+    drawLine(g, 41, 35, 49, 29, 0xd97706, 1.0, 0.8);
+    drawLine(g, 15, 34, 23, 40, 0xe9d5ff, 1.0, 0.75);
+    drawLine(g, 23, 40, 41, 40, 0xc084fc, 1.0, 0.75);
+    drawLine(g, 41, 40, 49, 34, 0xa855f7, 1.0, 0.7);
+    fillPoly(g, [[10, 21], [21, 30], [43, 30], [54, 21], [54, 25], [43, 34], [21, 34], [10, 25]], 0x334155);
+    fillPoly(g, [[10, 21], [21, 12], [43, 12], [54, 21], [43, 30], [21, 30]], 0x64748b);
+    fillPoly(g, [[23, 21], [28, 17], [36, 17], [41, 21], [36, 25], [28, 25]], 0x0f172a);
+    fillPoly(g, [[26, 21], [29, 19], [35, 19], [38, 21], [35, 23], [29, 23]], 0xf59e0b);
+    drawLine(g, 10, 21, 21, 12, 0xf3e8ff, 1.1, 0.8);
+    drawLine(g, 21, 12, 43, 12, 0xe9d5ff, 1.1, 0.8);
+  });
+
+  // 7. PLA Pellet Bag (64x64)
+  bakeTexture(scene, TEXTURE_KEYS.bagPla, 64, 64, (g) => {
+    fillPoly(g, [[32, 48], [52, 55], [32, 60], [12, 55]], 0x0f172a, 0.22);
+    fillPoly(g, [[20, 12], [32, 9], [44, 12], [40, 20], [24, 20]], 0xe2e8f0);
+    fillPoly(g, [[20, 12], [32, 9], [32, 20], [24, 20]], 0xf8fafc);
+    fillPoly(g, [[32, 9], [44, 12], [40, 20], [32, 20]], 0xcbd5e1);
+    fillPoly(g, [[22, 18], [42, 18], [40, 22], [24, 22]], 0x0284c7);
+    fillPoly(g, [[22, 18], [32, 18], [32, 22], [24, 22]], 0x22d3ee);
+    fillPoly(g, [[24, 22], [40, 22], [49, 44], [44, 54], [20, 54], [15, 44]], 0xf1f5f9);
+    fillPoly(g, [[24, 22], [32, 22], [32, 54], [20, 54], [15, 44]], 0xe2e8f0);
+    fillPoly(g, [[32, 22], [40, 22], [49, 44], [44, 54], [32, 54]], 0xcbd5e1);
+    fillPoly(g, [[24, 22], [32, 34], [15, 44]], 0xf8fafc);
+    fillPoly(g, [[40, 22], [49, 44], [32, 34]], 0x94a3b8, 0.35);
+    fillPoly(g, [[16.5, 36], [47.5, 36], [48.5, 46], [15.5, 46]], 0x0284c7);
+    fillPoly(g, [[16.5, 36], [32, 36], [32, 46], [15.5, 46]], 0x06b6d4);
+    fillPoly(g, [[22, 38], [42, 38], [42, 44], [22, 44]], 0x0f172a);
+    fillPoly(g, [[26, 41], [28, 39], [30, 41], [28, 43]], 0x67e8f9);
+    fillPoly(g, [[32, 41], [34, 39], [36, 41], [34, 43]], 0x38bdf8);
+    fillPoly(g, [[38, 41], [40, 39], [42, 41], [40, 43]], 0x22d3ee);
+    drawLine(g, 20, 54, 44, 54, 0x64748b, 1.5);
+  });
+
+  // 8. PETG Pellet Bag (64x64)
+  bakeTexture(scene, TEXTURE_KEYS.bagPetg, 64, 64, (g) => {
+    fillPoly(g, [[32, 48], [52, 55], [32, 60], [12, 55]], 0x0f172a, 0.22);
+    fillPoly(g, [[20, 12], [32, 9], [44, 12], [40, 20], [24, 20]], 0x334155);
+    fillPoly(g, [[20, 12], [32, 9], [32, 20], [24, 20]], 0x475569);
+    fillPoly(g, [[32, 9], [44, 12], [40, 20], [32, 20]], 0x1e293b);
+    fillPoly(g, [[22, 18], [42, 18], [40, 22], [24, 22]], 0x7e22ce);
+    fillPoly(g, [[22, 18], [32, 18], [32, 22], [24, 22]], 0xf59e0b);
+    fillPoly(g, [[24, 22], [40, 22], [49, 44], [44, 54], [20, 54], [15, 44]], 0xe2e8f0);
+    fillPoly(g, [[24, 22], [32, 22], [32, 54], [20, 54], [15, 44]], 0xf3e8ff);
+    fillPoly(g, [[32, 22], [40, 22], [49, 44], [44, 54], [32, 54]], 0xd8b4fe);
+    fillPoly(g, [[24, 22], [32, 34], [15, 44]], 0xfaf5ff);
+    fillPoly(g, [[40, 22], [49, 44], [32, 34]], 0x9333ea, 0.22);
+    fillPoly(g, [[16.5, 36], [47.5, 36], [48.5, 46], [15.5, 46]], 0x7e22ce);
+    fillPoly(g, [[16.5, 36], [32, 36], [32, 46], [15.5, 46]], 0xa855f7);
+    fillPoly(g, [[16, 44], [48, 44], [48.5, 46.5], [15.5, 46.5]], 0xf59e0b);
+    fillPoly(g, [[21, 38], [43, 38], [43, 43.5], [21, 43.5]], 0x0f172a);
+    fillPoly(g, [[25, 40.7], [27, 38.7], [29, 40.7], [27, 42.7]], 0xfde047);
+    fillPoly(g, [[31, 40.7], [33, 38.7], [35, 40.7], [33, 42.7]], 0xfbbf24);
+    fillPoly(g, [[37, 40.7], [39, 38.7], [41, 40.7], [39, 42.7]], 0xf59e0b);
+    drawLine(g, 20, 54, 44, 54, 0x6b21a8, 1.5);
+  });
+
+  // 9. Coin Icon (64x64)
   bakeTexture(scene, TEXTURE_KEYS.coin, 64, 64, (g) => {
     const outer = octPts(32, 32, 23);
     const depth = octPts(32, 32, 23, 0, 5);
@@ -276,7 +314,7 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     fillPoly(g, [[32, 25], [37, 32], [32, 39]], 0xd97706, 0.45);
   });
 
-  // 7. Gem Icon (64x64)
+  // 10. Gem Icon (64x64)
   bakeTexture(scene, TEXTURE_KEYS.gem, 64, 64, (g) => {
     fillPoly(g, [[32, 6], [52, 24], [32, 30]], 0x22d3ee);
     fillPoly(g, [[32, 6], [12, 24], [32, 30]], 0xa855f7);
@@ -292,7 +330,7 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     strokePoly(g, [[32, 6], [52, 24], [32, 58], [12, 24]], 0xe9d5ff, 0.9, 0.7);
   });
 
-  // 8. Finished Print Trophy/Cube (64x64)
+  // 11. Finished Print Trophy/Cube (64x64)
   bakeTexture(scene, TEXTURE_KEYS.finishedPrint, 64, 64, (g) => {
     fillPoly(g, [[32, 45], [52, 54], [32, 61], [12, 54]], 0x0f172a, 0.2);
     fillPoly(g, [[16, 46], [32, 54], [32, 58], [16, 50]], 0x334155);
@@ -313,7 +351,57 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     drawLine(g, 32, 27, 32, 44, 0x7dd3fc, 0.9, 0.7);
   });
 
-  // 9. Low-poly diamond spark particle (16x16)
+  // 12. Car Phone Mount (64x64)
+  bakeTexture(scene, TEXTURE_KEYS.carMount, 64, 64, (g) => {
+    fillPoly(g, [[32, 49], [50, 56], [32, 61], [14, 56]], 0x0f172a, 0.22);
+    fillPoly(g, [[18, 48], [32, 42], [46, 48], [32, 54]], 0x334155);
+    fillPoly(g, [[18, 48], [32, 54], [32, 58], [18, 52]], 0x1e293b);
+    fillPoly(g, [[32, 54], [46, 48], [46, 52], [32, 58]], 0x0f172a);
+    fillPoly(g, [[28, 32], [36, 30], [38, 46], [30, 48]], 0xd97706);
+    fillPoly(g, [[28, 32], [33, 31], [34, 47], [30, 48]], 0xfbbf24);
+    fillPoly(g, [[27, 29], [33, 25], [39, 29], [33, 34]], 0x475569);
+    fillPoly(g, [[27, 29], [33, 25], [33, 34]], 0x64748b);
+    fillPoly(g, [[19, 12], [45, 8], [49, 32], [23, 36]], 0x1e293b);
+    fillPoly(g, [[19, 12], [45, 8], [43, 12], [21, 16]], 0x475569);
+    fillPoly(g, [[16, 18], [22, 17], [24, 30], [18, 31]], 0xf59e0b);
+    fillPoly(g, [[16, 18], [20, 17.5], [22, 30.5], [18, 31]], 0xfbbf24);
+    fillPoly(g, [[43, 14], [49, 13], [51, 26], [45, 27]], 0xea580c);
+    fillPoly(g, [[24, 15], [42, 12], [45, 29], [27, 32]], 0x0f172a);
+    fillPoly(g, [[26, 17], [40, 14.5], [42, 27], [28, 29.5]], 0xa855f7, 0.85);
+    fillPoly(g, [[26, 17], [40, 14.5], [33, 23]], 0xc084fc, 0.85);
+    drawLine(g, 24, 15, 42, 12, 0xfde68a, 1.2, 0.8);
+    drawLine(g, 23, 36, 49, 32, 0x64748b, 1.1);
+  });
+
+  // 13. Drone Frame (64x64)
+  bakeTexture(scene, TEXTURE_KEYS.droneFrame, 64, 64, (g) => {
+    fillPoly(g, [[32, 46], [54, 54], [32, 60], [10, 54]], 0x0f172a, 0.2);
+    fillPoly(g, [[13, 22], [26, 28], [24, 32], [11, 26]], 0x475569);
+    fillPoly(g, [[51, 22], [38, 28], [40, 32], [53, 26]], 0x334155);
+    fillPoly(g, [[11, 40], [26, 33], [28, 37], [13, 44]], 0x64748b);
+    fillPoly(g, [[53, 40], [38, 33], [36, 37], [51, 44]], 0x475569);
+    fillPoly(g, [[12, 18], [20, 22], [12, 26], [4, 22]], 0xf59e0b);
+    strokePoly(g, [[12, 18], [20, 22], [12, 26], [4, 22]], 0x78350f, 0.9);
+    fillPoly(g, [[12, 20], [16, 22], [12, 24], [8, 22]], 0x0f172a);
+    fillPoly(g, [[52, 18], [60, 22], [52, 26], [44, 22]], 0xd97706);
+    strokePoly(g, [[52, 18], [60, 22], [52, 26], [44, 22]], 0x78350f, 0.9);
+    fillPoly(g, [[52, 20], [56, 22], [52, 24], [48, 22]], 0x0f172a);
+    fillPoly(g, [[12, 36], [20, 40], [12, 44], [4, 40]], 0xfbbf24);
+    strokePoly(g, [[12, 36], [20, 40], [12, 44], [4, 40]], 0x78350f, 0.9);
+    fillPoly(g, [[12, 38], [16, 40], [12, 42], [8, 40]], 0x0f172a);
+    fillPoly(g, [[52, 36], [60, 40], [52, 44], [44, 40]], 0xf59e0b);
+    strokePoly(g, [[52, 36], [60, 40], [52, 44], [44, 40]], 0x78350f, 0.9);
+    fillPoly(g, [[52, 38], [56, 40], [52, 42], [48, 40]], 0x0f172a);
+    fillPoly(g, [[21, 31], [32, 37], [32, 42], [21, 36]], 0x1e293b);
+    fillPoly(g, [[32, 37], [43, 31], [43, 36], [32, 42]], 0x0f172a);
+    fillPoly(g, [[32, 25], [43, 31], [32, 37], [21, 31]], 0x7e22ce);
+    fillPoly(g, [[32, 22], [40, 30], [32, 33], [24, 30]], 0xc084fc);
+    fillPoly(g, [[32, 22], [40, 30], [32, 33]], 0x9333ea);
+    fillPoly(g, [[29, 34], [35, 34], [32, 38]], 0xfbbf24);
+    drawLine(g, 24, 30, 32, 22, 0xf3e8ff, 1.1, 0.85);
+  });
+
+  // 14. Low-poly diamond spark particle (16x16)
   bakeTexture(scene, TEXTURE_KEYS.spark, 16, 16, (g) => {
     fillPoly(g, [[8, 1], [15, 8], [8, 15], [1, 8]], 0xffffff, 1);
   });

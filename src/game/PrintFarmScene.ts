@@ -2,20 +2,25 @@ import Phaser from 'phaser';
 import {
   GRID_COLS,
   GRID_ROWS,
+  MATERIAL_META,
   MAX_MACHINE_LEVEL,
   TILE_H,
   TILE_W,
+  getTotalFilament,
+  type FilamentMaterial,
   type MachineType,
+  type OrderId,
 } from '../config/gameConfig';
 import {
   formatDurationCompact,
   getJobProgress,
   getJobRemainingMs,
-  getMachineStatus,
+  isJobComplete,
   useGameStore,
   type MachineEntity,
   type MachineStatus,
 } from '../store/gameStore';
+import { registerClientToGrid } from './gridBridge';
 import { generateProceduralTextures, TEX_SCALE, TEXTURE_KEYS } from './textures';
 
 interface MachineVisual {
@@ -24,11 +29,8 @@ interface MachineVisual {
   row: number;
   col: number;
   level: number;
-  autoHopper: boolean;
   sprite: Phaser.GameObjects.Image;
   statusDot: Phaser.GameObjects.Graphics;
-  autoBeacon: Phaser.GameObjects.Graphics;
-  autoRing: Phaser.GameObjects.Ellipse;
   levelBadgeBg: Phaser.GameObjects.Graphics;
   levelBadgeText: Phaser.GameObjects.Text;
   fullTag: Phaser.GameObjects.Text;
@@ -37,13 +39,23 @@ interface MachineVisual {
   barText: Phaser.GameObjects.Text;
   pickup: Phaser.GameObjects.Image;
   pickupGlow: Phaser.GameObjects.Ellipse;
+  currentPickupTex: string;
   humTween: Phaser.Tweens.Tween | null;
   bobTween: Phaser.Tweens.Tween | null;
   glowTween: Phaser.Tweens.Tween | null;
   idleDotTween: Phaser.Tweens.Tween | null;
-  autoTween: Phaser.Tweens.Tween | null;
   lastStatus: MachineStatus;
   baseScale: number;
+}
+
+function getPickupTextureKey(entity: MachineEntity): string {
+  if (entity.type === 'recycler') {
+    return entity.job?.material === 'petg' ? TEXTURE_KEYS.spoolPetg : TEXTURE_KEYS.spool;
+  }
+  const orderId: OrderId | undefined = entity.job?.orderId;
+  if (orderId === 'car_phone_mount') return TEXTURE_KEYS.carMount;
+  if (orderId === 'drone_frame') return TEXTURE_KEYS.droneFrame;
+  return TEXTURE_KEYS.finishedPrint;
 }
 
 export class PrintFarmScene extends Phaser.Scene {
@@ -62,9 +74,20 @@ export class PrintFarmScene extends Phaser.Scene {
   private machineVisuals = new Map<string, MachineVisual>();
   private spawnedFeedbackIds = new Set<number>();
   private unsubscribeStore: (() => void) | null = null;
+  private unregisterGridBridge: (() => void) | null = null;
   private isDestroyed = false;
-  private lastBuildMode: MachineType | null = null;
+  private lastModeKey: string | null = null;
   private hoveredTile: { row: number; col: number } | null = null;
+
+  // Sweep-to-Collect state
+  private sweepActive = false;
+  private sweepStartX = 0;
+  private sweepStartY = 0;
+  private sweepExceededThreshold = false;
+  private sweepCollectedAny = false;
+  private sweepBlockedFullIds = new Set<string>();
+  private sweepTrail: { x: number; y: number; at: number }[] = [];
+  private sweepTrailGraphics!: Phaser.GameObjects.Graphics;
 
   constructor() {
     super('PrintFarmScene');
@@ -78,11 +101,32 @@ export class PrintFarmScene extends Phaser.Scene {
     this.slabGraphics = this.add.graphics().setDepth(-200);
     this.selectionDiamond = this.add.graphics().setDepth(-45);
     this.hoverDiamond = this.add.graphics().setDepth(-40);
+    this.sweepTrailGraphics = this.add.graphics().setDepth(1300);
 
     this.createFloorGrid();
     this.computeLayout();
     this.drawBackdropAndSlab();
     this.layoutFloorGrid();
+
+    // Register React-to-Phaser client coordinate resolver for drag-and-sweep bag loading
+    this.unregisterGridBridge = registerClientToGrid((clientX, clientY) => {
+      if (this.isDestroyed || !this.game?.canvas) return null;
+      const rect = this.game.canvas.getBoundingClientRect();
+      if (
+        clientX < rect.left ||
+        clientX > rect.right ||
+        clientY < rect.top ||
+        clientY > rect.bottom
+      ) {
+        return null;
+      }
+      const scaleX = this.scale.width / rect.width;
+      const scaleY = this.scale.height / rect.height;
+      const localX = (clientX - rect.left) * scaleX;
+      const localY = (clientY - rect.top) * scaleY;
+      const worldPt = this.cameras.main.getWorldPoint(localX, localY);
+      return this.screenToGrid(worldPt.x, worldPt.y);
+    });
 
     // Sync initial store state
     this.syncFromStore();
@@ -90,26 +134,65 @@ export class PrintFarmScene extends Phaser.Scene {
       this.syncFromStore();
     });
 
-    // Pointer handlers for crisp isometric tile & machine picking
+    // Floor-plane isometric tile picking + Sweep-to-Collect click-and-drag harvesting
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      const coords = this.screenToIso(pointer.x, pointer.y);
-      if (coords) {
-        this.onTilePressed(coords.row, coords.col);
+      const state = useGameStore.getState();
+      const worldPt = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+      const coords = this.screenToGrid(worldPt.x, worldPt.y);
+
+      // Build Mode, Move Mode, and Bag Drag execute immediately on pointerdown
+      if (state.buildMode || state.movingMachineCoords || state.draggingMaterial) {
+        if (coords) {
+          this.onTilePressed(coords.row, coords.col);
+        }
+        return;
       }
+
+      // Start lightweight Sweep-to-Collect gesture
+      this.beginSweep(pointer.x, pointer.y, worldPt.x, worldPt.y);
     });
 
     this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
-      const coords = this.screenToIso(pointer.x, pointer.y);
+      const worldPt = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+      const coords = this.screenToGrid(worldPt.x, worldPt.y);
       this.hoveredTile = coords;
       this.drawHoverHighlight();
+      if (this.input.manager?.canvas) {
+        this.input.manager.canvas.style.cursor = coords ? 'pointer' : 'default';
+      }
+
+      if (this.sweepActive && pointer.isDown) {
+        this.continueSweep(pointer.x, pointer.y, worldPt.x, worldPt.y);
+      }
     });
+
+    const endSweep = (pointer: Phaser.Input.Pointer) => {
+      if (!this.sweepActive) return;
+      const wasTap = !this.sweepExceededThreshold && !this.sweepCollectedAny;
+      const startPt = this.cameras.main.getWorldPoint(this.sweepStartX, this.sweepStartY);
+      this.sweepActive = false;
+      this.sweepBlockedFullIds.clear();
+      this.sweepTrail = [];
+      this.sweepTrailGraphics.clear();
+
+      if (wasTap) {
+        const coords = this.screenToGrid(startPt.x, startPt.y);
+        if (coords) {
+          this.onTilePressed(coords.row, coords.col);
+        } else if (pointer.button === 0 && useGameStore.getState().selectedMachineCoords) {
+          useGameStore.getState().closeInspector();
+        }
+      }
+    };
+
+    this.input.on('pointerup', endSweep);
+    this.input.on('pointerupoutside', endSweep);
 
     this.input.on('pointerout', () => {
       this.hoveredTile = null;
       this.hoverDiamond.clear();
     });
 
-    // Handle container resize cleanly
     this.scale.on('resize', this.handleResize, this);
 
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
@@ -123,6 +206,8 @@ export class PrintFarmScene extends Phaser.Scene {
   private cleanup(): void {
     if (this.isDestroyed) return;
     this.isDestroyed = true;
+    this.unregisterGridBridge?.();
+    this.unregisterGridBridge = null;
     if (this.unsubscribeStore) {
       this.unsubscribeStore();
       this.unsubscribeStore = null;
@@ -151,14 +236,13 @@ export class PrintFarmScene extends Phaser.Scene {
     const totalGridW = GRID_COLS * TILE_W;
     const totalGridH = GRID_ROWS * TILE_H;
 
-    // Zoomed-out 16:9 landscape fit with room for HUD, bottom bar, and right inspector drawer
-    const maxW = w * 0.58;
+    // Balanced 16:9 landscape framing between Left Order Board, Right Inspector, Top & Bottom bars
+    const maxW = w * 0.50;
     const maxH = h * 0.54;
     this.gridScale = Math.min(maxW / totalGridW, maxH / (totalGridH + 125));
 
-    // Place grid centered vertically between the top HUD and bottom bar
     const visualSpanH = (GRID_ROWS - 1) * (TILE_H * this.gridScale);
-    const desiredCenterY = h * 0.51;
+    const desiredCenterY = h * 0.50;
     this.originX = w * 0.5;
     this.originY = desiredCenterY - visualSpanH * 0.5;
   }
@@ -170,11 +254,17 @@ export class PrintFarmScene extends Phaser.Scene {
     };
   }
 
-  private screenToIso(x: number, y: number): { row: number; col: number } | null {
-    const dx = (x - this.originX) / this.gridScale;
-    const dy = (y - this.originY) / this.gridScale;
-    const col = Math.floor((dx / (TILE_W * 0.5) + dy / (TILE_H * 0.5)) * 0.5 + 0.5);
-    const row = Math.floor((dy / (TILE_H * 0.5) - dx / (TILE_W * 0.5)) * 0.5 + 0.5);
+  /**
+   * Exact inverse 2:1 isometric floor-plane projection. Accounts for camera world
+   * space so clicks map strictly to the diamond tile directly under the cursor.
+   */
+  private screenToGrid(worldX: number, worldY: number): { row: number; col: number } | null {
+    const dx = (worldX - this.originX) / this.gridScale;
+    const dy = (worldY - this.originY) / this.gridScale;
+    const u = (dx / (TILE_W * 0.5) + dy / (TILE_H * 0.5)) * 0.5;
+    const v = (dy / (TILE_H * 0.5) - dx / (TILE_W * 0.5)) * 0.5;
+    const col = Math.floor(u + 0.5);
+    const row = Math.floor(v + 0.5);
     if (row < 0 || row >= GRID_ROWS || col < 0 || col >= GRID_COLS) {
       return null;
     }
@@ -189,7 +279,6 @@ export class PrintFarmScene extends Phaser.Scene {
     this.backdrop.fillGradientStyle(0x0f172a, 0x0f172a, 0x1e293b, 0x172033, 1);
     this.backdrop.fillRect(0, 0, w, h);
 
-    // Subtle geometric grid dots in the background
     this.backdrop.fillStyle(0x334155, 0.25);
     const step = 36;
     for (let gx = step / 2; gx < w; gx += step) {
@@ -198,7 +287,6 @@ export class PrintFarmScene extends Phaser.Scene {
       }
     }
 
-    // Soft ambient radial highlight proportional to the isometric diorama
     const center = this.isoToScreen(2, 2);
     const dioramaW = GRID_COLS * TILE_W * this.gridScale;
     this.backdrop.fillStyle(0x38bdf8, 0.055);
@@ -211,7 +299,6 @@ export class PrintFarmScene extends Phaser.Scene {
       dioramaW * 0.34,
     );
 
-    // Draw raised 3D concrete garage slab skirt under the 5x5 diamond floor
     const hw = TILE_W * 0.5 * this.gridScale;
     const hh = TILE_H * 0.5 * this.gridScale;
     const thickness = Math.max(12, 22 * this.gridScale);
@@ -231,7 +318,6 @@ export class PrintFarmScene extends Phaser.Scene {
     };
 
     this.slabGraphics.clear();
-    // Soft ground shadow beneath slab
     this.slabGraphics.fillStyle(0x020617, 0.42);
     this.slabGraphics.beginPath();
     this.slabGraphics.moveTo(leftCorner.x, leftCorner.y + thickness + 10);
@@ -241,7 +327,6 @@ export class PrintFarmScene extends Phaser.Scene {
     this.slabGraphics.closePath();
     this.slabGraphics.fillPath();
 
-    // Left slab wall
     this.slabGraphics.fillStyle(0x64748b, 1);
     this.slabGraphics.beginPath();
     this.slabGraphics.moveTo(leftCorner.x, leftCorner.y);
@@ -251,7 +336,6 @@ export class PrintFarmScene extends Phaser.Scene {
     this.slabGraphics.closePath();
     this.slabGraphics.fillPath();
 
-    // Right slab wall (darker shaded side)
     this.slabGraphics.fillStyle(0x475569, 1);
     this.slabGraphics.beginPath();
     this.slabGraphics.moveTo(bottomCorner.x, bottomCorner.y);
@@ -261,7 +345,6 @@ export class PrintFarmScene extends Phaser.Scene {
     this.slabGraphics.closePath();
     this.slabGraphics.fillPath();
 
-    // Safety stripe accent along bottom slab rim
     const stripeH = Math.max(3, 5 * this.gridScale);
     this.slabGraphics.fillStyle(0xf97316, 0.85);
     this.slabGraphics.beginPath();
@@ -306,8 +389,8 @@ export class PrintFarmScene extends Phaser.Scene {
 
     this.highlightPulseTween = this.tweens.add({
       targets: this.highlightTiles.flat(),
-      alpha: { from: 0.65, to: 1 },
-      duration: 700,
+      alpha: { from: 0.62, to: 1 },
+      duration: 620,
       yoyo: true,
       repeat: -1,
       ease: 'Sine.easeInOut',
@@ -327,13 +410,18 @@ export class PrintFarmScene extends Phaser.Scene {
 
   private drawSelectionHighlight(): void {
     this.selectionDiamond.clear();
-    const sel = useGameStore.getState().selectedMachineCoords;
+    const state = useGameStore.getState();
+    const sel = state.movingMachineCoords ?? state.selectedMachineCoords;
     if (!sel) return;
     const pos = this.isoToScreen(sel.row, sel.col);
     const hw = TILE_W * 0.49 * this.gridScale;
     const hh = TILE_H * 0.49 * this.gridScale;
-    const entity = useGameStore.getState().grid[sel.row][sel.col];
-    const color = entity?.type === 'recycler' ? 0x2dd4bf : 0xfb923c;
+    const entity = state.grid[sel.row]?.[sel.col];
+    const color = state.movingMachineCoords
+      ? 0x38bdf8
+      : entity?.type === 'recycler'
+        ? 0x2dd4bf
+        : 0xfb923c;
 
     this.selectionDiamond.fillStyle(color, 0.2);
     this.selectionDiamond.beginPath();
@@ -355,22 +443,168 @@ export class PrintFarmScene extends Phaser.Scene {
     const state = useGameStore.getState();
     const cell = state.grid[row][col];
 
-    if (!state.buildMode && !cell) return;
-    if (state.buildMode && cell) return;
-
+    const showEmptyTargets = state.buildMode !== null || state.movingMachineCoords !== null;
+    const isValidTarget = state.draggingMaterial
+      ? cell?.type === 'recycler' && cell.job === null
+      : showEmptyTargets
+        ? !cell
+        : cell !== null;
     const pos = this.isoToScreen(row, col);
     const hw = TILE_W * 0.48 * this.gridScale;
     const hh = TILE_H * 0.48 * this.gridScale;
-    const color = state.buildMode ? 0xecfdf5 : 0x38bdf8;
 
-    this.hoverDiamond.lineStyle(2, color, 0.85);
+    if (isValidTarget) {
+      const color = state.draggingMaterial
+        ? MATERIAL_META[state.draggingMaterial].hex
+        : state.movingMachineCoords
+          ? 0xbae6fd
+          : state.buildMode
+            ? 0xecfdf5
+            : 0x38bdf8;
+      this.hoverDiamond.fillStyle(color, 0.16);
+      this.hoverDiamond.lineStyle(2.2, color, 0.95);
+    } else {
+      this.hoverDiamond.lineStyle(1.4, 0x94a3b8, 0.55);
+    }
     this.hoverDiamond.beginPath();
     this.hoverDiamond.moveTo(pos.x, pos.y - hh);
     this.hoverDiamond.lineTo(pos.x + hw, pos.y);
     this.hoverDiamond.lineTo(pos.x, pos.y + hh);
     this.hoverDiamond.lineTo(pos.x - hw, pos.y);
     this.hoverDiamond.closePath();
+    if (isValidTarget) {
+      this.hoverDiamond.fillPath();
+    }
     this.hoverDiamond.strokePath();
+  }
+
+  private beginSweep(screenX: number, screenY: number, worldX: number, worldY: number): void {
+    this.sweepActive = true;
+    this.sweepStartX = screenX;
+    this.sweepStartY = screenY;
+    this.sweepExceededThreshold = false;
+    this.sweepCollectedAny = false;
+    this.sweepBlockedFullIds.clear();
+    this.sweepTrail = [{ x: worldX, y: worldY, at: Date.now() }];
+  }
+
+  private continueSweep(screenX: number, screenY: number, worldX: number, worldY: number): void {
+    const dx = screenX - this.sweepStartX;
+    const dy = screenY - this.sweepStartY;
+    if (!this.sweepExceededThreshold && Math.hypot(dx, dy) >= 10) {
+      this.sweepExceededThreshold = true;
+    }
+
+    const now = Date.now();
+    this.sweepTrail.push({ x: worldX, y: worldY, at: now });
+    this.sweepTrail = this.sweepTrail.filter((pt) => now - pt.at <= 240);
+
+    if (this.sweepExceededThreshold) {
+      this.trySweepCollectAt(worldX, worldY, now);
+    }
+  }
+
+  private trySweepCollectAt(worldX: number, worldY: number, now: number): void {
+    const store = useGameStore.getState();
+    if (store.buildMode || store.movingMachineCoords || store.draggingMaterial) return;
+    const storageFull = getTotalFilament(store.filament) >= store.maxFilament;
+    const pickupHitRadius = Math.max(24, 34 * this.gridScale);
+
+    const candidateIds = new Set<string>();
+
+    // 1. Check floating pickup icons directly
+    this.machineVisuals.forEach((v) => {
+      if (!v.pickup.visible) return;
+      if (Math.hypot(worldX - v.pickup.x, worldY - v.pickup.y) <= pickupHitRadius) {
+        candidateIds.add(v.id);
+      }
+    });
+
+    // 2. Check base isometric floor diamond under cursor
+    const coords = this.screenToGrid(worldX, worldY);
+    if (coords) {
+      const cell = store.grid[coords.row]?.[coords.col];
+      if (cell && isJobComplete(cell.job, now)) {
+        candidateIds.add(cell.id);
+      }
+    }
+
+    for (const id of candidateIds) {
+      const visual = this.machineVisuals.get(id);
+      if (!visual) continue;
+      const cell = store.grid[visual.row]?.[visual.col];
+      if (!cell || !isJobComplete(cell.job, now)) continue;
+
+      // Debounce "Storage Full!" once per blocked recycler per sweep
+      if (cell.type === 'recycler' && storageFull) {
+        if (this.sweepBlockedFullIds.has(id)) continue;
+        this.sweepBlockedFullIds.add(id);
+        this.popMachineBounce(id, 1.06);
+        store.collectMachineById(id);
+        this.sweepCollectedAny = true; // Suppress inspector drawer after sweep hits a machine
+        continue;
+      }
+
+      const res = store.collectMachineById(id);
+      if (res.status === 'collected') {
+        this.sweepCollectedAny = true;
+        const tint =
+          visual.type === 'recycler'
+            ? visual.currentPickupTex === TEXTURE_KEYS.spoolPetg
+              ? 0xc084fc
+              : 0x38bdf8
+            : 0xfbbf24;
+        this.spawnBurst(visual.row, visual.col, tint);
+        this.popMachineBounce(id);
+      }
+    }
+  }
+
+  private renderSweepTrail(now: number): void {
+    this.sweepTrailGraphics.clear();
+    if (!this.sweepActive || !this.sweepExceededThreshold) return;
+    this.sweepTrail = this.sweepTrail.filter((pt) => now - pt.at <= 240);
+    if (this.sweepTrail.length === 0) return;
+
+    for (let i = 1; i < this.sweepTrail.length; i++) {
+      const prev = this.sweepTrail[i - 1];
+      const cur = this.sweepTrail[i];
+      const age = (now - cur.at) / 240;
+      const alpha = Math.max(0, 0.55 * (1 - age));
+      const width = Math.max(1.5, 6 * (1 - age));
+      this.sweepTrailGraphics.lineStyle(width, 0x67e8f9, alpha);
+      this.sweepTrailGraphics.beginPath();
+      this.sweepTrailGraphics.moveTo(prev.x, prev.y);
+      this.sweepTrailGraphics.lineTo(cur.x, cur.y);
+      this.sweepTrailGraphics.strokePath();
+    }
+
+    const head = this.sweepTrail[this.sweepTrail.length - 1];
+    this.sweepTrailGraphics.lineStyle(2, 0xfef08a, 0.75);
+    this.sweepTrailGraphics.strokeCircle(head.x, head.y, 13 * Math.max(0.85, this.gridScale));
+  }
+
+  private onPickupPressed(machineId: string): void {
+    const store = useGameStore.getState();
+    const res = store.collectMachineById(machineId);
+    const visual = this.machineVisuals.get(machineId);
+    if (!visual) return;
+
+    if (res.status === 'collected') {
+      this.sweepCollectedAny = true;
+      const tint =
+        visual.type === 'recycler'
+          ? visual.currentPickupTex === TEXTURE_KEYS.spoolPetg
+            ? 0xc084fc
+            : 0x38bdf8
+          : 0xfbbf24;
+      this.spawnBurst(visual.row, visual.col, tint);
+      this.popMachineBounce(machineId);
+    } else if (res.status === 'storage_full') {
+      this.sweepBlockedFullIds.add(machineId);
+      this.popMachineBounce(machineId, 1.07);
+      store.selectMachine(visual.row, visual.col, 'upgrade');
+    }
   }
 
   private onTilePressed(row: number, col: number): void {
@@ -386,6 +620,8 @@ export class PrintFarmScene extends Phaser.Scene {
       this.popMachineBounce(cell.id);
     } else if (result.action === 'placed' && cell) {
       this.spawnBurst(row, col, 0x34d399);
+    } else if (result.action === 'moved' && cell) {
+      this.spawnBurst(row, col, 0x38bdf8);
     } else if (result.action === 'selected_machine' && cell) {
       this.popMachineBounce(cell.id);
     } else if (result.action === 'busy' && cell) {
@@ -397,22 +633,45 @@ export class PrintFarmScene extends Phaser.Scene {
     if (this.isDestroyed || !this.sys || !this.add) return;
     const state = useGameStore.getState();
 
-    // Update build-mode highlights
-    const showBuild = state.buildMode !== null;
+    // Highlight empty tiles in Build/Move mode OR idle Recyclers while dragging a raw material bag!
+    const isDragBag = state.draggingMaterial !== null;
+    const isMoveMode = state.movingMachineCoords !== null;
+    const isBuildMode = state.buildMode !== null;
+
     for (let r = 0; r < GRID_ROWS; r++) {
       for (let c = 0; c < GRID_COLS; c++) {
         const hl = this.highlightTiles[r][c];
-        hl.setVisible(showBuild && state.grid[r][c] === null);
+        const cell = state.grid[r][c];
+        if (isDragBag) {
+          const isValidRecycler = cell?.type === 'recycler' && cell.job === null;
+          hl.setVisible(isValidRecycler);
+          hl.setTint(state.draggingMaterial === 'petg' ? 0xc084fc : 0x22d3ee);
+        } else if (isMoveMode) {
+          hl.setVisible(cell === null);
+          hl.setTint(0x38bdf8);
+        } else if (isBuildMode) {
+          hl.setVisible(cell === null);
+          hl.clearTint();
+        } else {
+          hl.setVisible(false);
+          hl.clearTint();
+        }
       }
     }
-    if (this.lastBuildMode !== state.buildMode) {
-      this.lastBuildMode = state.buildMode;
+
+    const modeKey = isDragBag
+      ? `drag_${state.draggingMaterial}`
+      : isMoveMode
+        ? 'move'
+        : state.buildMode;
+    if (this.lastModeKey !== modeKey) {
+      this.lastModeKey = modeKey;
       this.drawHoverHighlight();
     }
 
     this.drawSelectionHighlight();
 
-    // Reconcile machine sprites
+    const storageFull = getTotalFilament(state.filament) >= state.maxFilament;
     const activeIds = new Set<string>();
     const now = Date.now();
     for (let r = 0; r < GRID_ROWS; r++) {
@@ -424,12 +683,15 @@ export class PrintFarmScene extends Phaser.Scene {
         if (!visual) {
           visual = this.createMachineVisual(entity);
           this.machineVisuals.set(entity.id, visual);
+        } else if (visual.row !== entity.row || visual.col !== entity.col) {
+          visual.row = entity.row;
+          visual.col = entity.col;
+          this.positionMachineVisual(visual, true);
         }
-        this.applyMachineState(visual, entity, now, state.filament >= state.maxFilament);
+        this.applyMachineState(visual, entity, now, storageFull);
       }
     }
 
-    // Remove deleted machines (e.g. after Reset)
     for (const [id, visual] of this.machineVisuals.entries()) {
       if (!activeIds.has(id)) {
         this.destroyMachineVisual(visual);
@@ -437,7 +699,6 @@ export class PrintFarmScene extends Phaser.Scene {
       }
     }
 
-    // Drain any queued floating feedback texts without duplicate recursive spawns
     if (state.pendingFeedback.length > 0) {
       const toSpawn = state.pendingFeedback.filter((item) => !this.spawnedFeedbackIds.has(item.id));
       for (const item of toSpawn) {
@@ -456,7 +717,7 @@ export class PrintFarmScene extends Phaser.Scene {
   private createMachineVisual(entity: MachineEntity): MachineVisual {
     const isRecycler = entity.type === 'recycler';
     const texKey = isRecycler ? TEXTURE_KEYS.recycler : TEXTURE_KEYS.printer;
-    const pickupKey = isRecycler ? TEXTURE_KEYS.spool : TEXTURE_KEYS.finishedPrint;
+    const pickupKey = getPickupTextureKey(entity);
     const originY = isRecycler ? 80 / 112 : 92 / 124;
 
     const baseScale = this.gridScale / TEX_SCALE;
@@ -465,27 +726,10 @@ export class PrintFarmScene extends Phaser.Scene {
     sprite.setScale(baseScale);
     sprite.setDepth(entity.row + entity.col);
 
-    sprite.setInteractive({ useHandCursor: true });
-    sprite.on('pointerdown', (
-      _pointer: Phaser.Input.Pointer,
-      _lx: number,
-      _ly: number,
-      event: Phaser.Types.Input.EventData,
-    ) => {
-      event.stopPropagation();
-      this.onTilePressed(entity.row, entity.col);
-    });
+    // Tall machine body stays non-interactive so it never steals clicks from back tiles!
 
     const statusDot = this.add.graphics();
     statusDot.setDepth(115 + entity.row + entity.col);
-
-    const autoRing = this.add.ellipse(0, 0, 14, 14, 0x22d3ee, 0.35);
-    autoRing.setDepth(104 + entity.row + entity.col);
-    autoRing.setVisible(false);
-
-    const autoBeacon = this.add.graphics();
-    autoBeacon.setDepth(105 + entity.row + entity.col);
-    autoBeacon.setVisible(false);
 
     const levelBadgeBg = this.add.graphics();
     levelBadgeBg.setDepth(106 + entity.row + entity.col);
@@ -524,27 +768,34 @@ export class PrintFarmScene extends Phaser.Scene {
     const pickupGlow = this.add.ellipse(
       0,
       0,
-      44 * this.gridScale,
-      44 * this.gridScale,
+      48 * this.gridScale,
+      48 * this.gridScale,
       isRecycler ? 0x22d3ee : 0xfbbf24,
-      0.24,
+      0.28,
     );
-    pickupGlow.setDepth(119 + entity.row + entity.col);
+    pickupGlow.setDepth(999 + entity.row + entity.col);
     pickupGlow.setVisible(false);
 
+    // Floating pickup icon: ALWAYS directly interactive with high depth (1000 + r + c) and padded hit area!
     const pickup = this.add.image(0, 0, pickupKey);
     pickup.setOrigin(0.5, 0.5);
-    pickup.setDepth(120 + entity.row + entity.col);
+    pickup.setDepth(1000 + entity.row + entity.col);
     pickup.setVisible(false);
-    pickup.setInteractive({ useHandCursor: true });
+    // Generous circular hit area in texture coordinates (128x128 at 2x TEX_SCALE)
+    pickup.setInteractive(new Phaser.Geom.Circle(64, 64, 68), Phaser.Geom.Circle.Contains);
+    if (pickup.input) {
+      pickup.input.cursor = 'pointer';
+    }
     pickup.on('pointerdown', (
-      _pointer: Phaser.Input.Pointer,
+      pointer: Phaser.Input.Pointer,
       _lx: number,
       _ly: number,
       event: Phaser.Types.Input.EventData,
     ) => {
       event.stopPropagation();
-      this.onTilePressed(entity.row, entity.col);
+      const worldPt = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+      this.beginSweep(pointer.x, pointer.y, worldPt.x, worldPt.y);
+      this.onPickupPressed(entity.id);
     });
 
     const fullTag = this.add.text(0, 0, 'FULL', {
@@ -556,7 +807,7 @@ export class PrintFarmScene extends Phaser.Scene {
       padding: { x: 4, y: 1 },
     });
     fullTag.setOrigin(0.5, 1);
-    fullTag.setDepth(122 + entity.row + entity.col);
+    fullTag.setDepth(1002 + entity.row + entity.col);
     fullTag.setVisible(false);
 
     const visual: MachineVisual = {
@@ -564,12 +815,9 @@ export class PrintFarmScene extends Phaser.Scene {
       type: entity.type,
       row: entity.row,
       col: entity.col,
-      level: entity.level,
-      autoHopper: entity.autoHopper,
+      level: entity.level ?? 1,
       sprite,
       statusDot,
-      autoBeacon,
-      autoRing,
       levelBadgeBg,
       levelBadgeText,
       fullTag,
@@ -578,11 +826,11 @@ export class PrintFarmScene extends Phaser.Scene {
       barText,
       pickup,
       pickupGlow,
+      currentPickupTex: pickupKey,
       humTween: null,
       bobTween: null,
       glowTween: null,
       idleDotTween: null,
-      autoTween: null,
       lastStatus: 'idle',
       baseScale,
     };
@@ -593,7 +841,7 @@ export class PrintFarmScene extends Phaser.Scene {
 
   private drawLevelBadge(v: MachineVisual): void {
     v.levelBadgeBg.clear();
-    if (v.level < 2) {
+    if (v.type !== 'printer' || v.level < 2) {
       v.levelBadgeBg.setVisible(false);
       v.levelBadgeText.setVisible(false);
       return;
@@ -602,8 +850,8 @@ export class PrintFarmScene extends Phaser.Scene {
     const bx = pos.x + 28 * this.gridScale;
     const by = pos.y + 8 * this.gridScale;
     const isMax = v.level >= MAX_MACHINE_LEVEL;
-    const bgHex = isMax ? 0xf59e0b : v.type === 'recycler' ? 0x0f766e : 0xc2410c;
-    const borderHex = isMax ? 0xfef08a : v.type === 'recycler' ? 0x5eead4 : 0xfdba74;
+    const bgHex = isMax ? 0xf59e0b : 0xc2410c;
+    const borderHex = isMax ? 0xfef08a : 0xfdba74;
     const w = 28;
     const h = 15;
 
@@ -619,37 +867,18 @@ export class PrintFarmScene extends Phaser.Scene {
     v.levelBadgeText.setVisible(true);
   }
 
-  private drawAutoBeacon(v: MachineVisual): void {
-    v.autoBeacon.clear();
-    if (v.type !== 'recycler' || !v.autoHopper) {
-      v.autoBeacon.setVisible(false);
-      v.autoRing.setVisible(false);
-      v.autoTween?.stop();
-      v.autoTween = null;
-      return;
-    }
-    const pos = this.isoToScreen(v.row, v.col);
-    const ax = pos.x - 28 * this.gridScale;
-    const ay = pos.y + 6 * this.gridScale;
-
-    v.autoRing.setPosition(ax, ay);
-    v.autoRing.setVisible(true);
-    v.autoBeacon.fillStyle(0x0f172a, 0.9);
-    v.autoBeacon.fillCircle(ax, ay, 5.5);
-    v.autoBeacon.fillStyle(0x22d3ee, 1);
-    v.autoBeacon.fillCircle(ax, ay, 3.6);
-    v.autoBeacon.setVisible(true);
-
-    if (!v.autoTween) {
-      v.autoTween = this.tweens.add({
-        targets: v.autoRing,
-        scale: { from: 0.7, to: 1.55 },
-        alpha: { from: 0.6, to: 0.05 },
-        duration: 1100,
-        repeat: -1,
-        ease: 'Sine.easeOut',
-      });
-    }
+  private updateVisualDepths(v: MachineVisual): void {
+    const d = v.row + v.col;
+    v.sprite.setDepth(d);
+    v.levelBadgeBg.setDepth(106 + d);
+    v.levelBadgeText.setDepth(107 + d);
+    v.barBg.setDepth(110 + d);
+    v.barFill.setDepth(111 + d);
+    v.barText.setDepth(112 + d);
+    v.statusDot.setDepth(115 + d);
+    v.pickupGlow.setDepth(999 + d);
+    v.pickup.setDepth(1000 + d);
+    v.fullTag.setDepth(1002 + d);
   }
 
   private positionMachineVisual(visual: MachineVisual, animateDropIn: boolean): void {
@@ -657,7 +886,7 @@ export class PrintFarmScene extends Phaser.Scene {
     const baseScale = this.gridScale / TEX_SCALE;
     visual.baseScale = baseScale;
 
-    visual.sprite.setDepth(visual.row + visual.col);
+    this.updateVisualDepths(visual);
     visual.sprite.setPosition(pos.x, pos.y);
     visual.sprite.setScale(baseScale);
 
@@ -675,12 +904,24 @@ export class PrintFarmScene extends Phaser.Scene {
     }
 
     const headOffsetY = (visual.type === 'recycler' ? 78 : 90) * this.gridScale;
-    const pickupY = pos.y - headOffsetY - 12 * this.gridScale;
+    const pickupY = pos.y - headOffsetY - 14 * this.gridScale;
     visual.pickup.setPosition(pos.x, pickupY);
-    visual.pickup.setScale((0.72 * this.gridScale) / TEX_SCALE);
+    visual.pickup.setScale((0.78 * this.gridScale) / TEX_SCALE);
     visual.pickupGlow.setPosition(pos.x, pickupY);
-    visual.pickupGlow.setSize(46 * this.gridScale, 46 * this.gridScale);
+    visual.pickupGlow.setSize(48 * this.gridScale, 48 * this.gridScale);
     visual.fullTag.setPosition(pos.x, pickupY - 22 * this.gridScale);
+
+    if (visual.bobTween) {
+      visual.bobTween.stop();
+      visual.bobTween = this.tweens.add({
+        targets: [visual.pickup, visual.pickupGlow],
+        y: pickupY - 10 * this.gridScale,
+        duration: 620,
+        yoyo: true,
+        repeat: -1,
+        ease: 'Sine.easeInOut',
+      });
+    }
 
     visual.statusDot.clear();
     const dotColor = visual.type === 'recycler' ? 0x2dd4bf : 0xfb923c;
@@ -695,7 +936,6 @@ export class PrintFarmScene extends Phaser.Scene {
     );
 
     this.drawLevelBadge(visual);
-    this.drawAutoBeacon(visual);
   }
 
   private destroyMachineVisual(v: MachineVisual): void {
@@ -703,11 +943,8 @@ export class PrintFarmScene extends Phaser.Scene {
     v.bobTween?.stop();
     v.glowTween?.stop();
     v.idleDotTween?.stop();
-    v.autoTween?.stop();
     v.sprite.destroy();
     v.statusDot.destroy();
-    v.autoBeacon.destroy();
-    v.autoRing.destroy();
     v.levelBadgeBg.destroy();
     v.levelBadgeText.destroy();
     v.fullTag.destroy();
@@ -749,20 +986,35 @@ export class PrintFarmScene extends Phaser.Scene {
     now: number,
     storageFull: boolean,
   ): void {
-    // Keep level badge & auto-hopper beacon synced
-    if (v.level !== entity.level) {
-      v.level = entity.level;
+    const nextLevel = entity.type === 'printer' ? (entity.level ?? 1) : 1;
+    if (v.level !== nextLevel) {
+      v.level = nextLevel;
       this.drawLevelBadge(v);
       this.popMachineBounce(v.id, 1.13);
-      this.spawnBurst(v.row, v.col, entity.type === 'recycler' ? 0x2dd4bf : 0xfbbf24);
-    }
-    if (v.autoHopper !== entity.autoHopper) {
-      v.autoHopper = entity.autoHopper;
-      this.drawAutoBeacon(v);
-      this.spawnBurst(v.row, v.col, 0x22d3ee);
+      this.spawnBurst(v.row, v.col, 0xfbbf24);
     }
 
-    const status = getMachineStatus(entity, now);
+    // Keep pickup sprite texture & glow tint matched to PLA vs PETG or product type
+    const desiredTex = getPickupTextureKey(entity);
+    if (v.currentPickupTex !== desiredTex) {
+      v.currentPickupTex = desiredTex;
+      v.pickup.setTexture(desiredTex);
+      const glowHex =
+        desiredTex === TEXTURE_KEYS.spoolPetg
+          ? 0xc084fc
+          : desiredTex === TEXTURE_KEYS.spool
+            ? 0x22d3ee
+            : desiredTex === TEXTURE_KEYS.droneFrame
+              ? 0xa855f7
+              : 0xfbbf24;
+      v.pickupGlow.setFillStyle(glowHex, 0.28);
+    }
+
+    const status: MachineStatus = !entity.job
+      ? 'idle'
+      : isJobComplete(entity.job, now)
+        ? 'ready'
+        : 'working';
     const pos = this.isoToScreen(entity.row, entity.col);
     const headOffsetY = (entity.type === 'recycler' ? 78 : 90) * this.gridScale;
 
@@ -813,9 +1065,9 @@ export class PrintFarmScene extends Phaser.Scene {
         v.pickup.setVisible(true);
         v.pickupGlow.setVisible(true);
 
-        const basePickupY = pos.y - headOffsetY - 12 * this.gridScale;
-        v.pickup.y = basePickupY;
-        v.pickupGlow.y = basePickupY;
+        const basePickupY = pos.y - headOffsetY - 14 * this.gridScale;
+        v.pickup.setPosition(pos.x, basePickupY);
+        v.pickupGlow.setPosition(pos.x, basePickupY);
 
         v.bobTween = this.tweens.add({
           targets: [v.pickup, v.pickupGlow],
@@ -828,7 +1080,7 @@ export class PrintFarmScene extends Phaser.Scene {
         v.glowTween = this.tweens.add({
           targets: v.pickupGlow,
           scale: { from: 0.85, to: 1.2 },
-          alpha: { from: 0.18, to: 0.42 },
+          alpha: { from: 0.18, to: 0.44 },
           duration: 620,
           yoyo: true,
           repeat: -1,
@@ -837,11 +1089,10 @@ export class PrintFarmScene extends Phaser.Scene {
       }
     }
 
-    // Show crisp "FULL" tag when a ready recycler is blocked by storage capacity
     const isBlockedFull = status === 'ready' && entity.type === 'recycler' && storageFull;
     v.fullTag.setVisible(isBlockedFull);
     if (isBlockedFull) {
-      v.fullTag.setPosition(pos.x, v.pickup.y - 20 * this.gridScale);
+      v.fullTag.setPosition(pos.x, v.pickup.y - 22 * this.gridScale);
     }
 
     if (status === 'working' && entity.job) {
@@ -851,12 +1102,20 @@ export class PrintFarmScene extends Phaser.Scene {
       const barH = Math.max(7, 9 * this.gridScale);
       const bx = pos.x - barW * 0.5;
       const by = pos.y - headOffsetY - barH * 0.5;
-      const fillHex = entity.type === 'recycler' ? 0x14b8a6 : 0xf97316;
+      const mat: FilamentMaterial = entity.job.material === 'petg' ? 'petg' : 'pla';
+      const fillHex =
+        entity.type === 'recycler'
+          ? mat === 'petg'
+            ? 0xa855f7
+            : 0x14b8a6
+          : mat === 'petg'
+            ? 0xf59e0b
+            : 0xf97316;
 
       v.barBg.clear();
       v.barBg.fillStyle(0x0f172a, 0.92);
       v.barBg.fillRoundedRect(bx - 1.5, by - 1.5, barW + 3, barH + 3, 4);
-      v.barBg.lineStyle(1, 0x475569, 0.9);
+      v.barBg.lineStyle(1, mat === 'petg' ? 0xc084fc : 0x475569, 0.9);
       v.barBg.strokeRoundedRect(bx - 1.5, by - 1.5, barW + 3, barH + 3, 4);
 
       v.barFill.clear();
@@ -870,23 +1129,23 @@ export class PrintFarmScene extends Phaser.Scene {
 
   private spawnFloatingText(row: number, col: number, text: string, color: string): void {
     const pos = this.isoToScreen(row, col);
-    const startY = pos.y - 104 * this.gridScale;
+    const startY = pos.y - 108 * this.gridScale;
     const label = this.add.text(pos.x, startY, text, {
       fontFamily: 'Inter, system-ui, sans-serif',
-      fontSize: `${Math.max(15, Math.round(17 * Math.max(0.9, this.gridScale * 1.15)))}px`,
+      fontSize: `${Math.max(14, Math.round(16 * Math.max(0.9, this.gridScale * 1.15)))}px`,
       fontStyle: '800',
       color,
       stroke: '#0f172a',
       strokeThickness: 4,
     });
     label.setOrigin(0.5, 0.5);
-    label.setDepth(220);
+    label.setDepth(1200);
 
     this.tweens.add({
       targets: label,
       y: startY - 46 * this.gridScale,
       alpha: { from: 1, to: 0 },
-      scale: { from: 0.85, to: 1.1 },
+      scale: { from: 0.85, to: 1.08 },
       duration: 950,
       ease: 'Cubic.easeOut',
       onComplete: () => label.destroy(),
@@ -902,7 +1161,7 @@ export class PrintFarmScene extends Phaser.Scene {
       const spark = this.add.image(pos.x, cy, TEXTURE_KEYS.spark);
       spark.setTint(tint);
       spark.setScale(0.45 * this.gridScale + 0.15);
-      spark.setDepth(210);
+      spark.setDepth(1150);
       this.tweens.add({
         targets: spark,
         x: pos.x + Math.cos(angle) * dist,
@@ -920,8 +1179,9 @@ export class PrintFarmScene extends Phaser.Scene {
   update(): void {
     if (this.isDestroyed) return;
     const now = Date.now();
+    this.renderSweepTrail(now);
     const state = useGameStore.getState();
-    const storageFull = state.filament >= state.maxFilament;
+    const storageFull = getTotalFilament(state.filament) >= state.maxFilament;
     for (let r = 0; r < GRID_ROWS; r++) {
       for (let c = 0; c < GRID_COLS; c++) {
         const entity = state.grid[r][c];
