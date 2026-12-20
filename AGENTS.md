@@ -54,4 +54,5 @@ Guide for AI coding agents and contributors working in this repository.
 1. **Never merge locally into `main`.** All merges into `main` are done via Pull Requests on GitHub.
 2. **Starting a new feature/fix:** Always run `git checkout main && git pull origin main` first, then create a new branch (`feat/<name>` or `fix/<name>`).
 3. **Finishing a branch:** Commit all changes, verify `npm run build` passes with zero errors, push the branch to remote (`git push -u origin <branch-name>`), and **stop there** so the user can open and merge the PR on GitHub.
-4. **Persistence Rule:** Keep game state persisted in `localStorage` as versioned JSON (`saveVersion`); do **not** introduce SQLite or a backend database unless cloud saves/multiplayer are explicitly requested.
+4. **Auto-Generate PR Details:** Every time you push a branch and suggest opening a Pull Request, automatically output a clean, ready-to-copy **PR Title** and **PR Description** (Summary, Changes, Testing) directly in the chat window.
+5. **Persistence Rule:** Keep game state persisted in `localStorage` as versioned JSON (`saveVersion`); do **not** introduce SQLite or a backend database unless cloud saves/multiplayer are explicitly requested.
