@@ -5,6 +5,7 @@ import {
   CONTRACT_TEMPLATES,
   GRID_COLS,
   GRID_ROWS,
+  LEGACY_V1_GRID_SIZE,
   MACHINES,
   MATERIAL_META,
   MAX_MACHINE_LEVEL,
@@ -13,24 +14,29 @@ import {
   PETG_UNLOCK_COST_GEMS,
   PRINT_ORDER_MAP,
   RECYCLER_CYCLE_MS,
+  SAVE_VERSION,
   STARTING_STATE,
   STORAGE_KEY,
   clampMachineLevel,
   clampRecyclerTechLevel,
+  clampUnlockedGridSize,
   createEmptyFilament,
   createEmptyInventory,
   getFilamentSellQuote,
   getMaxFilament,
+  getNextGarageExpansion,
   getNextPrinterUpgradeCost,
   getNextRecyclerTechCost,
   getOrderStatsForLevel,
   getRackUpgradeCost,
   getRecyclerYieldForTech,
   getTotalFilament,
+  isTileUnlocked,
   type ContractRequirement,
   type FilamentMaterial,
   type FilamentStock,
   type FinishedInventory,
+  type GridSize,
   type MachineType,
   type OrderId,
 } from '../config/gameConfig';
@@ -87,7 +93,10 @@ export interface FloatingFeedback {
 }
 
 export interface PersistedGameState {
-  version: 1;
+  version: number;
+  saveVersion: number;
+  facilityTier: number;
+  unlockedGridSize: GridSize;
   coins: number;
   gems: number;
   filament: FilamentStock;
@@ -128,6 +137,8 @@ export interface GameActions {
   upgradeStorageRack: () => boolean;
   upgradeRecyclerTech: () => boolean;
   unlockPetg: () => boolean;
+  /** Expand the current facility's unlocked grid (5x5 -> 7x7 -> 9x9) */
+  expandGarage: () => boolean;
   upgradeMachine: (row: number, col: number) => boolean;
   sellFilament: (material?: FilamentMaterial, amount?: number) => boolean;
   /** Quick-sell 1 finished print for lower Coins than Customer Orders */
@@ -156,6 +167,9 @@ export interface GameActions {
 }
 
 export interface GameState {
+  saveVersion: number;
+  facilityTier: number;
+  unlockedGridSize: GridSize;
   coins: number;
   gems: number;
   filament: FilamentStock;
@@ -259,6 +273,9 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
   }
   const rackLevel = STARTING_STATE.rackLevel;
   return {
+    saveVersion: SAVE_VERSION,
+    facilityTier: STARTING_STATE.facilityTier,
+    unlockedGridSize: STARTING_STATE.unlockedGridSize,
     coins: STARTING_STATE.coins,
     gems: STARTING_STATE.gems,
     filament: { ...STARTING_STATE.filament },
@@ -401,17 +418,22 @@ function migrateContracts(raw: unknown, petgUnlocked: boolean): ContractSlot[] {
   return result;
 }
 
-function migrateGrid(rawGrid: unknown): GridCell[][] | null {
-  if (!Array.isArray(rawGrid) || rawGrid.length !== GRID_ROWS) return null;
+function migrateGrid(rawGrid: unknown, saveVersion: number): GridCell[][] | null {
+  if (!Array.isArray(rawGrid)) return null;
   const migrated = createEmptyGrid();
 
-  for (let r = 0; r < GRID_ROWS; r++) {
+  // v1 saves used a 5x5 grid; shift by (+2, +2) to center inside the 9x9 Home Garage
+  const isLegacy5x5 = saveVersion < 2 && rawGrid.length === LEGACY_V1_GRID_SIZE;
+  const expectedLen = isLegacy5x5 ? LEGACY_V1_GRID_SIZE : GRID_ROWS;
+  if (rawGrid.length !== expectedLen) return null;
+  const offset = isLegacy5x5 ? Math.floor((GRID_ROWS - LEGACY_V1_GRID_SIZE) / 2) : 0;
+
+  for (let r = 0; r < rawGrid.length; r++) {
     const rawRow = rawGrid[r];
-    if (!Array.isArray(rawRow) || rawRow.length !== GRID_COLS) return null;
-    for (let c = 0; c < GRID_COLS; c++) {
+    if (!Array.isArray(rawRow) || rawRow.length !== expectedLen) return null;
+    for (let c = 0; c < rawRow.length; c++) {
       const cell = rawRow[c];
       if (cell === null || cell === undefined) {
-        migrated[r][c] = null;
         continue;
       }
       if (typeof cell !== 'object') return null;
@@ -422,6 +444,10 @@ function migrateGrid(rawGrid: unknown): GridCell[][] | null {
       ) {
         return null;
       }
+
+      const destR = r + offset;
+      const destC = c + offset;
+      if (!isValidCoord(destR, destC)) continue;
 
       let safeJob: ActiveJob | null = null;
       if (candidate.job && typeof candidate.job === 'object') {
@@ -445,21 +471,21 @@ function migrateGrid(rawGrid: unknown): GridCell[][] | null {
         }
       }
 
-      migrated[r][c] =
+      migrated[destR][destC] =
         candidate.type === 'printer'
           ? {
               id: candidate.id,
               type: candidate.type,
-              row: r,
-              col: c,
+              row: destR,
+              col: destC,
               level: clampMachineLevel(candidate.level),
               job: safeJob,
             }
           : {
               id: candidate.id,
               type: candidate.type,
-              row: r,
-              col: c,
+              row: destR,
+              col: destC,
               job: safeJob,
             };
     }
@@ -471,8 +497,19 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
   try {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialState();
-    const parsed = JSON.parse(raw) as Partial<PersistedGameState> & { filament?: unknown } | null;
-    if (!parsed || typeof parsed !== 'object' || parsed.version !== 1) {
+    const parsed = JSON.parse(raw) as
+      | (Partial<PersistedGameState> & { filament?: unknown; version?: number; saveVersion?: number })
+      | null;
+    if (!parsed || typeof parsed !== 'object') {
+      return createInitialState();
+    }
+    const detectedSaveVersion =
+      typeof parsed.saveVersion === 'number' && Number.isFinite(parsed.saveVersion)
+        ? parsed.saveVersion
+        : typeof parsed.version === 'number' && Number.isFinite(parsed.version)
+          ? parsed.version
+          : 0;
+    if (detectedSaveVersion < 1 || detectedSaveVersion > SAVE_VERSION) {
       return createInitialState();
     }
     if (
@@ -483,7 +520,7 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       return createInitialState();
     }
 
-    const migratedGrid = migrateGrid(parsed.grid);
+    const migratedGrid = migrateGrid(parsed.grid, detectedSaveVersion);
     if (!migratedGrid) return createInitialState();
 
     const rackLevel =
@@ -497,8 +534,17 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
         : computedMax;
 
     const petgUnlocked = Boolean(parsed.petgUnlocked);
+    const facilityTier =
+      typeof parsed.facilityTier === 'number' && Number.isFinite(parsed.facilityTier)
+        ? Math.max(1, Math.floor(parsed.facilityTier))
+        : 1;
+    const unlockedGridSize =
+      detectedSaveVersion < 2 ? 5 : clampUnlockedGridSize(parsed.unlockedGridSize);
 
     return {
+      saveVersion: SAVE_VERSION,
+      facilityTier,
+      unlockedGridSize,
       coins: Math.max(0, Math.floor(parsed.coins)),
       gems: Math.max(0, Math.floor(parsed.gems)),
       filament: migrateFilament(parsed.filament),
@@ -529,7 +575,10 @@ function writePersistedState(state: GameState): number {
   const savedAt = Date.now();
   try {
     const payload: PersistedGameState = {
-      version: 1,
+      version: SAVE_VERSION,
+      saveVersion: SAVE_VERSION,
+      facilityTier: state.facilityTier,
+      unlockedGridSize: state.unlockedGridSize,
       coins: state.coins,
       gems: state.gems,
       filament: state.filament,
@@ -737,6 +786,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const state = get();
       const from = state.movingMachineCoords;
       if (!from || !isValidCoord(toRow, toCol)) return false;
+      if (!isTileUnlocked(toRow, toCol, state.unlockedGridSize, GRID_ROWS)) return false;
       if (state.grid[toRow][toCol] !== null) return false;
       const entity = state.grid[from.row][from.col];
       if (!entity) {
@@ -940,6 +990,41 @@ export const useGameStore = create<GameStore>((set, get) => {
       return true;
     },
 
+    expandGarage: () => {
+      const state = get();
+      const next = getNextGarageExpansion(state.facilityTier, state.unlockedGridSize);
+      if (!next) return false;
+      if (state.coins < next.costCoins || state.gems < next.costGems) return false;
+
+      const nextCoins = state.coins - next.costCoins;
+      const nextGems = state.gems - next.costGems;
+      const nextSize = next.toSize;
+      const center = Math.floor(GRID_ROWS / 2);
+      const pendingFeedback = queueFeedback(
+        state.pendingFeedback,
+        center,
+        center,
+        `Garage ${nextSize}×${nextSize}!`,
+        '#34d399',
+      );
+      const updated: GameState = {
+        ...state,
+        coins: nextCoins,
+        gems: nextGems,
+        unlockedGridSize: nextSize,
+        pendingFeedback,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        coins: nextCoins,
+        gems: nextGems,
+        unlockedGridSize: nextSize,
+        pendingFeedback,
+        lastSavedAt: savedAt,
+      });
+      return true;
+    },
+
     upgradeMachine: (row, col) => {
       const state = get();
       if (!isValidCoord(row, col)) return false;
@@ -1033,6 +1118,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const state = get();
       const mode = state.buildMode;
       if (!mode || !isValidCoord(row, col)) return false;
+      if (!isTileUnlocked(row, col, state.unlockedGridSize, GRID_ROWS)) return false;
       if (state.grid[row][col] !== null) return false;
       const cfg = MACHINES[mode];
       if (state.coins < cfg.costCoins) {
@@ -1317,8 +1403,10 @@ export const useGameStore = create<GameStore>((set, get) => {
     handleTileTap: (row, col) => {
       const state = get();
       if (!isValidCoord(row, col)) return { action: 'none' };
+      const unlocked = isTileUnlocked(row, col, state.unlockedGridSize, GRID_ROWS);
 
       if (state.movingMachineCoords) {
+        if (!unlocked) return { action: 'error' };
         const from = state.movingMachineCoords;
         if (from.row === row && from.col === col) {
           get().cancelMoveMode();
@@ -1332,11 +1420,19 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
 
       if (state.buildMode) {
+        if (!unlocked) return { action: 'error' };
         if (state.grid[row][col] === null) {
           const ok = get().placeMachine(row, col);
           return ok ? { action: 'placed' } : { action: 'error' };
         }
         return { action: 'error' };
+      }
+
+      if (!unlocked) {
+        if (state.selectedMachineCoords) {
+          get().closeInspector();
+        }
+        return { action: 'none' };
       }
 
       const cell = state.grid[row][col];
