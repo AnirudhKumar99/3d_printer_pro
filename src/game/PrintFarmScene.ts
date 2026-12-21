@@ -1437,11 +1437,12 @@ export class PrintFarmScene extends Phaser.Scene {
 
     const levelBadgeText = this.add.text(0, 0, '', {
       fontFamily: 'Inter, system-ui, sans-serif',
-      fontSize: '9px',
+      fontSize: '18px',
       fontStyle: '800',
       color: '#f8fafc',
     });
     levelBadgeText.setOrigin(0.5, 0.5);
+    levelBadgeText.setScale(0.5 * this.gridScale);
     levelBadgeText.setDepth(107 + entity.row + entity.col);
     levelBadgeText.setVisible(false);
 
@@ -1455,13 +1456,14 @@ export class PrintFarmScene extends Phaser.Scene {
 
     const barText = this.add.text(0, 0, '', {
       fontFamily: 'Inter, system-ui, sans-serif',
-      fontSize: `${Math.max(10, Math.round(11 * Math.max(0.85, this.gridScale * 1.15)))}px`,
+      fontSize: '20px',
       fontStyle: 'bold',
       color: '#f8fafc',
       stroke: '#0f172a',
-      strokeThickness: 3,
+      strokeThickness: 6,
     });
     barText.setOrigin(0.5, 1);
+    barText.setScale(0.55 * this.gridScale);
     barText.setDepth(112 + entity.row + entity.col);
     barText.setVisible(false);
 
@@ -1522,13 +1524,14 @@ export class PrintFarmScene extends Phaser.Scene {
 
     const fullTag = this.add.text(0, 0, 'FULL', {
       fontFamily: 'Inter, system-ui, sans-serif',
-      fontSize: '9px',
+      fontSize: '18px',
       fontStyle: '800',
       color: '#fef2f2',
       backgroundColor: '#dc2626',
-      padding: { x: 4, y: 1 },
+      padding: { x: 8, y: 2 },
     });
     fullTag.setOrigin(0.5, 1);
+    fullTag.setScale(0.5 * this.gridScale);
     fullTag.setDepth(1002 + entity.row + entity.col);
     fullTag.setVisible(false);
 
@@ -1572,25 +1575,44 @@ export class PrintFarmScene extends Phaser.Scene {
       v.levelBadgeText.setVisible(false);
       return;
     }
+    const s = this.gridScale;
     const pos = this.isoToScreen(v.row, v.col);
-    const bx = pos.x + 28 * this.gridScale;
-    const by = pos.y + 8 * this.gridScale;
+    const bx = pos.x + 28 * s;
+    const by = pos.y + 8 * s;
     const isMax = v.level >= MAX_MACHINE_LEVEL;
     const bgHex = isMax ? 0xf59e0b : 0xc2410c;
     const borderHex = isMax ? 0xfef08a : 0xfdba74;
-    const w = 28;
-    const h = 15;
+    const w = 28 * s;
+    const h = 15 * s;
+    const radius = Math.max(1.5, 4 * s);
 
     v.levelBadgeBg.fillStyle(bgHex, 0.96);
-    v.levelBadgeBg.fillRoundedRect(bx - w * 0.5, by - h * 0.5, w, h, 4);
-    v.levelBadgeBg.lineStyle(1.2, borderHex, 0.95);
-    v.levelBadgeBg.strokeRoundedRect(bx - w * 0.5, by - h * 0.5, w, h, 4);
+    v.levelBadgeBg.fillRoundedRect(bx - w * 0.5, by - h * 0.5, w, h, radius);
+    v.levelBadgeBg.lineStyle(Math.max(0.8, 1.2 * s), borderHex, 0.95);
+    v.levelBadgeBg.strokeRoundedRect(bx - w * 0.5, by - h * 0.5, w, h, radius);
     v.levelBadgeBg.setVisible(true);
 
     v.levelBadgeText.setPosition(bx, by);
+    v.levelBadgeText.setScale(0.5 * s);
     v.levelBadgeText.setText(`Lv.${v.level}`);
     v.levelBadgeText.setColor(isMax ? '#0f172a' : '#f8fafc');
     v.levelBadgeText.setVisible(true);
+  }
+
+  private drawStatusDot(v: MachineVisual, isFailed: boolean): void {
+    const s = this.gridScale;
+    const pos = this.isoToScreen(v.row, v.col);
+    const headOffsetY = (v.type === 'recycler' ? 78 : 90) * s;
+    const dotY = pos.y - headOffsetY + 2 * s;
+    const dotColor = isFailed ? 0xef4444 : v.type === 'recycler' ? 0x2dd4bf : 0xfb923c;
+    const bgR = (isFailed ? 8 : 7.5) * s;
+    const fgR = (isFailed ? 5.2 : 4.8) * s;
+
+    v.statusDot.clear();
+    v.statusDot.fillStyle(0x0f172a, isFailed ? 0.85 : 0.75);
+    v.statusDot.fillCircle(pos.x, dotY, bgR);
+    v.statusDot.fillStyle(dotColor, 1);
+    v.statusDot.fillCircle(pos.x, dotY, fgR);
   }
 
   private updateVisualDepths(v: MachineVisual): void {
@@ -1642,6 +1664,7 @@ export class PrintFarmScene extends Phaser.Scene {
     visual.failXBadge.setPosition(pos.x, pickupY);
     visual.spaghettiGfx.setPosition(pos.x, pos.y - 26 * this.gridScale);
     visual.fullTag.setPosition(pos.x, pickupY - 22 * this.gridScale);
+    visual.fullTag.setScale(0.5 * this.gridScale);
 
     if (visual.bobTween) {
       visual.bobTween.stop();
@@ -1659,17 +1682,10 @@ export class PrintFarmScene extends Phaser.Scene {
       });
     }
 
-    visual.statusDot.clear();
-    const dotColor = visual.type === 'recycler' ? 0x2dd4bf : 0xfb923c;
-    visual.statusDot.fillStyle(0x0f172a, 0.75);
-    visual.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 7.5);
-    visual.statusDot.fillStyle(dotColor, 1);
-    visual.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 4.8);
+    this.drawStatusDot(visual, visual.lastStatus === 'failed');
 
-    visual.barText.setPosition(pos.x, pos.y - headOffsetY - 10 * this.gridScale);
-    visual.barText.setFontSize(
-      `${Math.max(10, Math.round(11 * Math.max(0.85, this.gridScale * 1.15)))}px`,
-    );
+    visual.barText.setPosition(pos.x, pos.y - headOffsetY - 8.5 * this.gridScale);
+    visual.barText.setScale(0.55 * this.gridScale);
 
     this.drawLevelBadge(visual);
   }
@@ -1721,14 +1737,15 @@ export class PrintFarmScene extends Phaser.Scene {
   }
 
   private drawFailedMarkers(v: MachineVisual, entity: MachineEntity): void {
-    const r = 24 * this.gridScale;
+    const s = this.gridScale;
+    const r = 24 * s;
     v.failBubbleRing.clear();
-    v.failBubbleRing.lineStyle(2.4, 0xef4444, 0.96);
+    v.failBubbleRing.lineStyle(Math.max(1.2, 2.4 * s), 0xef4444, 0.96);
     v.failBubbleRing.strokeCircle(0, 0, r);
 
-    const xSize = Math.max(8, 10 * this.gridScale);
+    const xSize = 10 * s;
     v.failXBadge.clear();
-    v.failXBadge.lineStyle(4.2, 0x0f172a, 0.92);
+    v.failXBadge.lineStyle(Math.max(2, 4.2 * s), 0x0f172a, 0.92);
     v.failXBadge.beginPath();
     v.failXBadge.moveTo(-xSize, -xSize);
     v.failXBadge.lineTo(xSize, xSize);
@@ -1736,7 +1753,7 @@ export class PrintFarmScene extends Phaser.Scene {
     v.failXBadge.lineTo(-xSize, xSize);
     v.failXBadge.strokePath();
 
-    v.failXBadge.lineStyle(2.6, 0xef4444, 1);
+    v.failXBadge.lineStyle(Math.max(1.2, 2.6 * s), 0xef4444, 1);
     v.failXBadge.beginPath();
     v.failXBadge.moveTo(-xSize, -xSize);
     v.failXBadge.lineTo(xSize, xSize);
@@ -1747,8 +1764,7 @@ export class PrintFarmScene extends Phaser.Scene {
     v.spaghettiGfx.clear();
     if (entity.type === 'printer') {
       const matColor = entity.job?.material === 'petg' ? 0xc084fc : 0x38bdf8;
-      const s = this.gridScale;
-      v.spaghettiGfx.lineStyle(2.2 * Math.max(0.8, s), matColor, 0.92);
+      v.spaghettiGfx.lineStyle(Math.max(1.2, 2.2 * s), matColor, 0.92);
       v.spaghettiGfx.beginPath();
       v.spaghettiGfx.moveTo(-14 * s, 2 * s);
       v.spaghettiGfx.lineTo(-6 * s, -6 * s);
@@ -1848,12 +1864,7 @@ export class PrintFarmScene extends Phaser.Scene {
         v.fullTag.setVisible(false);
         v.pickup.setAlpha(1);
         v.pickup.clearTint();
-        v.statusDot.clear();
-        const dotColor = v.type === 'recycler' ? 0x2dd4bf : 0xfb923c;
-        v.statusDot.fillStyle(0x0f172a, 0.75);
-        v.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 7.5);
-        v.statusDot.fillStyle(dotColor, 1);
-        v.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 4.8);
+        this.drawStatusDot(v, false);
         v.statusDot.setVisible(true);
         v.statusDot.setAlpha(1);
         v.idleDotTween = this.tweens.add({
@@ -1915,11 +1926,7 @@ export class PrintFarmScene extends Phaser.Scene {
         } else {
           v.spaghettiGfx.setVisible(false);
           v.sprite.setTint(0xfca5a5);
-          v.statusDot.clear();
-          v.statusDot.fillStyle(0x0f172a, 0.85);
-          v.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 8);
-          v.statusDot.fillStyle(0xef4444, 1);
-          v.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 5.2);
+          this.drawStatusDot(v, true);
           v.statusDot.setVisible(true);
           v.statusDot.setAlpha(1);
           v.lastSmokeAt = 0;
@@ -1996,10 +2003,14 @@ export class PrintFarmScene extends Phaser.Scene {
     }
 
     if (status === 'working' && entity.job) {
+      const s = this.gridScale;
       const progress = getJobProgress(entity.job, now);
       const remaining = getJobRemainingMs(entity.job, now);
-      const barW = Math.max(46, 56 * this.gridScale);
-      const barH = Math.max(7, 9 * this.gridScale);
+      const barW = 56 * s;
+      const barH = 9 * s;
+      const pad = 1.5 * s;
+      const outerR = Math.max(1.5, 4 * s);
+      const innerR = Math.max(1, 3 * s);
       const bx = pos.x - barW * 0.5;
       const by = pos.y - headOffsetY - barH * 0.5;
       const mat: FilamentMaterial = entity.job.material === 'petg' ? 'petg' : 'pla';
@@ -2014,38 +2025,41 @@ export class PrintFarmScene extends Phaser.Scene {
 
       v.barBg.clear();
       v.barBg.fillStyle(0x0f172a, 0.92);
-      v.barBg.fillRoundedRect(bx - 1.5, by - 1.5, barW + 3, barH + 3, 4);
-      v.barBg.lineStyle(1, mat === 'petg' ? 0xc084fc : 0x475569, 0.9);
-      v.barBg.strokeRoundedRect(bx - 1.5, by - 1.5, barW + 3, barH + 3, 4);
+      v.barBg.fillRoundedRect(bx - pad, by - pad, barW + pad * 2, barH + pad * 2, outerR);
+      v.barBg.lineStyle(Math.max(0.75, 1 * s), mat === 'petg' ? 0xc084fc : 0x475569, 0.9);
+      v.barBg.strokeRoundedRect(bx - pad, by - pad, barW + pad * 2, barH + pad * 2, outerR);
 
       v.barFill.clear();
       v.barFill.fillStyle(fillHex, 1);
-      v.barFill.fillRoundedRect(bx, by, Math.max(3, barW * progress), barH, 3);
+      v.barFill.fillRoundedRect(bx, by, Math.max(2 * s, barW * progress), barH, innerR);
 
-      v.barText.setPosition(pos.x, by - 5);
+      v.barText.setPosition(pos.x, by - 4 * s);
+      v.barText.setScale(0.55 * s);
       v.barText.setText(formatDurationCompact(remaining));
     }
   }
 
   private spawnFloatingText(row: number, col: number, text: string, color: string): void {
+    const s = this.gridScale;
     const pos = this.isoToScreen(row, col);
-    const startY = pos.y - 108 * this.gridScale;
+    const startY = pos.y - 108 * s;
     const label = this.add.text(pos.x, startY, text, {
       fontFamily: 'Inter, system-ui, sans-serif',
-      fontSize: `${Math.max(14, Math.round(16 * Math.max(0.9, this.gridScale * 1.15)))}px`,
+      fontSize: '28px',
       fontStyle: '800',
       color,
       stroke: '#0f172a',
-      strokeThickness: 4,
+      strokeThickness: 7,
     });
     label.setOrigin(0.5, 0.5);
+    label.setScale(0.5 * s);
     label.setDepth(1200);
 
     this.tweens.add({
       targets: label,
-      y: startY - 46 * this.gridScale,
+      y: startY - 46 * s,
       alpha: { from: 1, to: 0 },
-      scale: { from: 0.85, to: 1.08 },
+      scale: { from: 0.5 * s, to: 0.64 * s },
       duration: 950,
       ease: 'Cubic.easeOut',
       onComplete: () => label.destroy(),
@@ -2060,7 +2074,7 @@ export class PrintFarmScene extends Phaser.Scene {
       const dist = (22 + Math.random() * 20) * this.gridScale;
       const spark = this.add.image(pos.x, cy, TEXTURE_KEYS.spark);
       spark.setTint(tint);
-      spark.setScale(0.45 * this.gridScale + 0.15);
+      spark.setScale(0.55 * this.gridScale);
       spark.setDepth(1150);
       this.tweens.add({
         targets: spark,
