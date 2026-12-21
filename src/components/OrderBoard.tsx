@@ -8,17 +8,6 @@ import {
 } from '../store/gameStore';
 import { CoinIcon, GemIcon, TrophyCubeIcon } from './Icons';
 
-function SkipIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-      <path d="M21 3v5h-5" />
-      <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-      <path d="M3 21v-5h5" />
-    </svg>
-  );
-}
-
 function isCompactViewport(): boolean {
   if (typeof window === 'undefined') return false;
   return window.innerWidth < 1024 || window.innerHeight <= 520;
@@ -222,19 +211,61 @@ export function OrderBoard() {
             return (
               <div
                 key={contract.id}
-                className={`rounded-xl border p-2.5 flex flex-col gap-2 transition ${
+                role={deliverable ? 'button' : undefined}
+                tabIndex={deliverable ? 0 : undefined}
+                onClick={deliverable ? () => deliverContract(idx) : undefined}
+                onKeyDown={
                   deliverable
-                    ? 'bg-emerald-950/35 border-emerald-500/60 shadow-[0_0_16px_rgba(16,185,129,0.12)]'
+                    ? (e) => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault();
+                          deliverContract(idx);
+                        }
+                      }
+                    : undefined
+                }
+                title={deliverable ? 'Click to deliver order' : undefined}
+                className={`relative rounded-xl border p-2.5 flex flex-col gap-2 transition select-none ${
+                  deliverable
+                    ? 'cursor-pointer bg-emerald-950/45 hover:bg-emerald-950/65 border-emerald-500/80 hover:border-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.18)] active:scale-[0.98]'
                     : hasPetgItem
-                      ? 'bg-purple-950/25 border-purple-500/45'
-                      : 'bg-slate-800/85 border-slate-700/80'
+                      ? 'cursor-default bg-purple-950/25 border-purple-500/45'
+                      : 'cursor-default bg-slate-800/85 border-slate-700/80'
                 }`}
               >
-                {/* Customer & Reward */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-extrabold text-slate-100 leading-tight">
-                      {contract.customer}
+                {/* Top-Right Cancel Order Button */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    skipContract(idx);
+                  }}
+                  className="absolute top-1.5 right-1.5 w-5 h-5 rounded-md bg-rose-950/75 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/45 hover:border-rose-300 flex items-center justify-center text-[10px] font-black leading-none transition active:scale-90 z-10"
+                  title="Cancel Order"
+                  aria-label="Cancel Order"
+                >
+                  ✕
+                </button>
+
+                {/* Fixed-Width Customer Name + Ready Checkmark & Rewards */}
+                <div className="flex items-start justify-between gap-1.5 pr-6">
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1 min-w-0">
+                      <span
+                        title={contract.customer}
+                        className="block max-w-[112px] overflow-hidden text-ellipsis whitespace-nowrap text-[11px] font-extrabold text-slate-100 leading-tight"
+                      >
+                        {contract.customer}
+                      </span>
+                      {deliverable && (
+                        <span
+                          className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-emerald-500 text-slate-950 text-[9px] font-black leading-none shrink-0"
+                          title="Ready to deliver"
+                          aria-label="Ready to deliver"
+                        >
+                          ✓
+                        </span>
+                      )}
                     </div>
                     {hasPetgItem && (
                       <span className="inline-block mt-0.5 text-[8px] font-extrabold uppercase tracking-wider px-1 py-0.2 rounded bg-purple-500/25 text-purple-300 border border-purple-500/40">
@@ -242,7 +273,7 @@ export function OrderBoard() {
                       </span>
                     )}
                   </div>
-                  <div className="shrink-0 flex items-center gap-1.5 text-[10px] font-extrabold">
+                  <div className="shrink-0 flex items-center gap-1.5 text-[10px] font-extrabold whitespace-nowrap pt-0.5">
                     <span className="inline-flex items-center gap-0.5 text-amber-300">
                       <CoinIcon className="w-3 h-3" />+{contract.rewardCoins}
                     </span>
@@ -288,31 +319,6 @@ export function OrderBoard() {
                       </div>
                     );
                   })}
-                </div>
-
-                {/* Actions: Deliver + Skip */}
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={!deliverable}
-                    onClick={() => deliverContract(idx)}
-                    className={`flex-1 py-1.5 rounded-lg text-[11px] font-extrabold transition active:scale-[0.97] ${
-                      deliverable
-                        ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-md shadow-emerald-500/20'
-                        : 'bg-slate-900/80 text-slate-500 border border-slate-700/70 cursor-not-allowed'
-                    }`}
-                  >
-                    {deliverable ? 'Deliver Order' : 'In Progress'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => skipContract(idx)}
-                    className="shrink-0 w-7 h-7 rounded-lg bg-slate-900/80 hover:bg-rose-950/70 text-slate-400 hover:text-rose-300 border border-slate-700/70 hover:border-rose-500/50 flex items-center justify-center transition active:scale-95"
-                    title="Skip contract (15s cooldown)"
-                    aria-label="Skip contract"
-                  >
-                    <SkipIcon className="w-3.5 h-3.5" />
-                  </button>
                 </div>
               </div>
             );
