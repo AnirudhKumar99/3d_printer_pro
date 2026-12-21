@@ -25,8 +25,18 @@ import {
   type MachineEntity,
   type MachineStatus,
 } from '../store/gameStore';
-import { registerClientToGrid } from './gridBridge';
+import {
+  notifyCameraListeners,
+  registerCameraControls,
+  registerClientToGrid,
+  type CameraSnapshot,
+} from './gridBridge';
 import { generateProceduralTextures, TEX_SCALE, TEXTURE_KEYS } from './textures';
+
+const MIN_CAMERA_ZOOM = 0.5;
+const MAX_CAMERA_ZOOM = 2.2;
+const CAMERA_ZOOM_STEP = 0.25;
+const PINCH_COOLDOWN_MS = 160;
 
 interface MachineVisual {
   id: string;
@@ -89,7 +99,18 @@ export class PrintFarmScene extends Phaser.Scene {
   private spawnedFeedbackIds = new Set<number>();
   private unsubscribeStore: (() => void) | null = null;
   private unregisterGridBridge: (() => void) | null = null;
+  private unregisterCameraBridge: (() => void) | null = null;
+  private cameraTween: Phaser.Tweens.Tween | null = null;
+  private targetCameraZoom: number | null = null;
   private isDestroyed = false;
+
+  // Multi-touch pinch-to-zoom + midpoint pan state
+  private isPinching = false;
+  private pinchCooldownUntil = 0;
+  private suppressedPointerIds = new Set<number>();
+  private lastPinchDist = 0;
+  private lastPinchMidX = 0;
+  private lastPinchMidY = 0;
   private lastModeKey: string | null = null;
   private lastUnlockedTilesKey = '';
   private lastUnlockedSet = new Set<string>();
@@ -111,9 +132,10 @@ export class PrintFarmScene extends Phaser.Scene {
 
   create(): void {
     this.isDestroyed = false;
+    this.input.addPointer(2);
     generateProceduralTextures(this);
 
-    this.backdrop = this.add.graphics().setDepth(-300);
+    this.backdrop = this.add.graphics().setDepth(-300).setScrollFactor(0);
     this.slabGraphics = this.add.graphics().setDepth(-200);
     this.frontierGraphics = this.add.graphics().setDepth(-46);
     this.selectionDiamond = this.add.graphics().setDepth(-45);
@@ -149,14 +171,32 @@ export class PrintFarmScene extends Phaser.Scene {
       return this.screenToGrid(worldPt.x, worldPt.y);
     });
 
+    this.unregisterCameraBridge = registerCameraControls({
+      zoomIn: () => this.stepCameraZoom(CAMERA_ZOOM_STEP),
+      zoomOut: () => this.stepCameraZoom(-CAMERA_ZOOM_STEP),
+      resetView: () => this.resetCameraView(),
+      getSnapshot: () => this.getCameraSnapshot(),
+    });
+
     // Sync initial store state
     this.syncFromStore();
     this.unsubscribeStore = useGameStore.subscribe(() => {
       this.syncFromStore();
     });
 
-    // Floor-plane isometric tile picking + Sweep-to-Collect click-and-drag harvesting
+    // Floor-plane isometric tile picking + Sweep-to-Collect + Multi-touch pinch isolation
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
+      if (this.getActiveTouchPointers()) {
+        this.startOrUpdatePinch();
+        return;
+      }
+      if (this.isPinching || Date.now() < this.pinchCooldownUntil) {
+        this.cancelSweep();
+        return;
+      }
+      // Fresh single-finger touch down clears any stale suppression on this pooled pointer ID
+      this.suppressedPointerIds.delete(pointer.id);
+
       const state = useGameStore.getState();
       const worldPt = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
       const coords = this.screenToGrid(worldPt.x, worldPt.y);
@@ -174,6 +214,19 @@ export class PrintFarmScene extends Phaser.Scene {
     });
 
     this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+      if (this.getActiveTouchPointers()) {
+        this.startOrUpdatePinch();
+        return;
+      }
+      if (this.isPinching) {
+        this.endPinch();
+        return;
+      }
+      if (this.isPinchBlocked(pointer)) {
+        this.cancelSweep();
+        return;
+      }
+
       const worldPt = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
       const coords = this.screenToGrid(worldPt.x, worldPt.y);
       this.hoveredTile = coords;
@@ -188,13 +241,21 @@ export class PrintFarmScene extends Phaser.Scene {
     });
 
     const endSweep = (pointer: Phaser.Input.Pointer) => {
+      const wasSuppressed = this.suppressedPointerIds.delete(pointer.id);
+      if (this.isPinching && !this.getActiveTouchPointers()) {
+        this.endPinch();
+        this.cancelSweep();
+        return;
+      }
+      if (wasSuppressed || this.isPinching || Date.now() < this.pinchCooldownUntil) {
+        this.cancelSweep();
+        return;
+      }
+
       if (!this.sweepActive) return;
       const wasTap = !this.sweepExceededThreshold && !this.sweepCollectedAny;
       const startPt = this.cameras.main.getWorldPoint(this.sweepStartX, this.sweepStartY);
-      this.sweepActive = false;
-      this.sweepBlockedFullIds.clear();
-      this.sweepTrail = [];
-      this.sweepTrailGraphics.clear();
+      this.cancelSweep();
 
       if (wasTap) {
         const coords = this.screenToGrid(startPt.x, startPt.y);
@@ -210,6 +271,26 @@ export class PrintFarmScene extends Phaser.Scene {
 
     this.input.on('pointerup', endSweep);
     this.input.on('pointerupoutside', endSweep);
+
+    this.input.on('wheel', (
+      pointer: Phaser.Input.Pointer,
+      _gameObjects: Phaser.GameObjects.GameObject[],
+      _deltaX: number,
+      deltaY: number,
+    ) => {
+      if (this.isDestroyed || deltaY === 0) return;
+      this.cameraTween?.stop();
+      this.cameraTween = null;
+      this.targetCameraZoom = null;
+      useGameStore.getState().closeFrontierConfirm();
+      const factor = deltaY < 0 ? 1.1 : 1 / 1.1;
+      const nextZoom = Phaser.Math.Clamp(
+        this.cameras.main.zoom * factor,
+        MIN_CAMERA_ZOOM,
+        MAX_CAMERA_ZOOM,
+      );
+      this.zoomAroundPoint(nextZoom, pointer.x, pointer.y);
+    });
 
     this.input.on('pointerout', () => {
       this.hoveredTile = null;
@@ -231,6 +312,11 @@ export class PrintFarmScene extends Phaser.Scene {
     this.isDestroyed = true;
     this.unregisterGridBridge?.();
     this.unregisterGridBridge = null;
+    this.unregisterCameraBridge?.();
+    this.unregisterCameraBridge = null;
+    this.cameraTween?.stop();
+    this.cameraTween = null;
+    this.suppressedPointerIds.clear();
     if (this.unsubscribeStore) {
       this.unsubscribeStore();
       this.unsubscribeStore = null;
@@ -246,12 +332,232 @@ export class PrintFarmScene extends Phaser.Scene {
     if (this.isDestroyed) return;
     useGameStore.getState().closeFrontierConfirm();
     this.computeLayout();
+    this.applyClampedScroll(this.cameras.main.scrollX, this.cameras.main.scrollY);
+    this.notifyCameraState();
     this.drawBackdropAndSlab();
     this.layoutFloorGrid();
     this.applyFloorTileStates();
     this.machineVisuals.forEach((v) => this.positionMachineVisual(v, false));
     this.drawSelectionHighlight();
     this.drawHoverHighlight();
+  }
+
+  private getCameraSnapshot(): CameraSnapshot {
+    const cam = this.cameras?.main;
+    if (!cam) {
+      return {
+        zoom: 1,
+        minZoom: MIN_CAMERA_ZOOM,
+        maxZoom: MAX_CAMERA_ZOOM,
+        isDefault: true,
+      };
+    }
+    const isDefault =
+      Math.abs(cam.zoom - 1) < 0.02 &&
+      Math.abs(cam.scrollX) < 3 &&
+      Math.abs(cam.scrollY) < 3;
+    return {
+      zoom: cam.zoom,
+      minZoom: MIN_CAMERA_ZOOM,
+      maxZoom: MAX_CAMERA_ZOOM,
+      isDefault,
+    };
+  }
+
+  private notifyCameraState(): void {
+    if (this.isDestroyed) return;
+    notifyCameraListeners(this.getCameraSnapshot());
+  }
+
+  private applyClampedScroll(scrollX: number, scrollY: number): void {
+    const cam = this.cameras.main;
+    const maxPanX = Math.max(140, cam.width * 0.55);
+    const maxPanY = Math.max(110, cam.height * 0.55);
+    cam.scrollX = Phaser.Math.Clamp(scrollX, -maxPanX, maxPanX);
+    cam.scrollY = Phaser.Math.Clamp(scrollY, -maxPanY, maxPanY);
+  }
+
+  private zoomAroundPoint(targetZoom: number, screenX: number, screenY: number): void {
+    const cam = this.cameras.main;
+    const clampedZoom = Phaser.Math.Clamp(targetZoom, MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+    const anchorWorld = cam.getWorldPoint(screenX, screenY);
+    cam.setZoom(clampedZoom);
+    const nextScrollX =
+      anchorWorld.x - cam.width * 0.5 - (screenX - cam.width * 0.5) / clampedZoom;
+    const nextScrollY =
+      anchorWorld.y - cam.height * 0.5 - (screenY - cam.height * 0.5) / clampedZoom;
+    this.applyClampedScroll(nextScrollX, nextScrollY);
+    this.notifyCameraState();
+  }
+
+  private stepCameraZoom(delta: number): void {
+    if (this.isDestroyed || !this.cameras?.main) return;
+    const cam = this.cameras.main;
+    useGameStore.getState().closeFrontierConfirm();
+    const baseZoom = this.targetCameraZoom ?? cam.zoom;
+    const targetZoom = Phaser.Math.Clamp(
+      Math.round((baseZoom + delta) * 100) / 100,
+      MIN_CAMERA_ZOOM,
+      MAX_CAMERA_ZOOM,
+    );
+    this.targetCameraZoom = targetZoom;
+
+    const proxy = { zoom: cam.zoom };
+    this.cameraTween?.stop();
+    this.cameraTween = this.tweens.add({
+      targets: proxy,
+      zoom: targetZoom,
+      duration: 170,
+      ease: 'Cubic.easeOut',
+      onUpdate: () => {
+        if (this.isDestroyed) return;
+        this.zoomAroundPoint(proxy.zoom, cam.width * 0.5, cam.height * 0.5);
+      },
+      onComplete: () => {
+        this.targetCameraZoom = null;
+        this.cameraTween = null;
+        this.notifyCameraState();
+      },
+    });
+  }
+
+  private resetCameraView(): void {
+    if (this.isDestroyed || !this.cameras?.main) return;
+    const cam = this.cameras.main;
+    useGameStore.getState().closeFrontierConfirm();
+    this.targetCameraZoom = 1;
+    const proxy = {
+      zoom: cam.zoom,
+      scrollX: cam.scrollX,
+      scrollY: cam.scrollY,
+    };
+    this.cameraTween?.stop();
+    this.cameraTween = this.tweens.add({
+      targets: proxy,
+      zoom: 1,
+      scrollX: 0,
+      scrollY: 0,
+      duration: 210,
+      ease: 'Cubic.easeOut',
+      onUpdate: () => {
+        if (this.isDestroyed) return;
+        cam.setZoom(proxy.zoom);
+        cam.scrollX = proxy.scrollX;
+        cam.scrollY = proxy.scrollY;
+        this.notifyCameraState();
+      },
+      onComplete: () => {
+        this.targetCameraZoom = null;
+        this.cameraTween = null;
+        this.notifyCameraState();
+      },
+    });
+  }
+
+  private getActiveTouchPointers(): [Phaser.Input.Pointer, Phaser.Input.Pointer] | null {
+    const downPointers = [
+      this.input.pointer1,
+      this.input.pointer2,
+      this.input.pointer3,
+      this.input.pointer4,
+    ].filter((p): p is Phaser.Input.Pointer => Boolean(p && p.isDown));
+    if (downPointers.length >= 2) {
+      return [downPointers[0], downPointers[1]];
+    }
+    return null;
+  }
+
+  private isPinchBlocked(pointer: Phaser.Input.Pointer): boolean {
+    return (
+      this.isPinching ||
+      Date.now() < this.pinchCooldownUntil ||
+      this.suppressedPointerIds.has(pointer.id) ||
+      this.getActiveTouchPointers() !== null
+    );
+  }
+
+  private cancelSweep(): void {
+    this.sweepActive = false;
+    this.sweepExceededThreshold = false;
+    this.sweepCollectedAny = false;
+    this.sweepBlockedFullIds.clear();
+    this.sweepTrail = [];
+    this.sweepTrailGraphics?.clear();
+  }
+
+  private startOrUpdatePinch(): void {
+    const pair = this.getActiveTouchPointers();
+    if (!pair) {
+      if (this.isPinching) this.endPinch();
+      return;
+    }
+
+    const [p1, p2] = pair;
+    this.suppressedPointerIds.add(p1.id);
+    this.suppressedPointerIds.add(p2.id);
+
+    const dist = Math.max(12, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+    const midX = (p1.x + p2.x) * 0.5;
+    const midY = (p1.y + p2.y) * 0.5;
+
+    if (!this.isPinching) {
+      this.isPinching = true;
+      this.cameraTween?.stop();
+      this.cameraTween = null;
+      this.targetCameraZoom = null;
+      this.cancelSweep();
+      this.hoveredTile = null;
+      this.hoverDiamond.clear();
+      useGameStore.getState().closeFrontierConfirm();
+
+      this.lastPinchDist = dist;
+      this.lastPinchMidX = midX;
+      this.lastPinchMidY = midY;
+      return;
+    }
+
+    if (this.lastPinchDist <= 0) {
+      this.lastPinchDist = dist;
+      this.lastPinchMidX = midX;
+      this.lastPinchMidY = midY;
+      return;
+    }
+
+    const cam = this.cameras.main;
+    const anchorWorld = cam.getWorldPoint(this.lastPinchMidX, this.lastPinchMidY);
+    const ratio = dist / this.lastPinchDist;
+    const nextZoom = Phaser.Math.Clamp(cam.zoom * ratio, MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+    cam.setZoom(nextZoom);
+
+    const nextScrollX =
+      anchorWorld.x - cam.width * 0.5 - (midX - cam.width * 0.5) / nextZoom;
+    const nextScrollY =
+      anchorWorld.y - cam.height * 0.5 - (midY - cam.height * 0.5) / nextZoom;
+    this.applyClampedScroll(nextScrollX, nextScrollY);
+    this.notifyCameraState();
+
+    this.lastPinchDist = dist;
+    this.lastPinchMidX = midX;
+    this.lastPinchMidY = midY;
+  }
+
+  private endPinch(): void {
+    if (!this.isPinching) return;
+    this.isPinching = false;
+    this.pinchCooldownUntil = Date.now() + PINCH_COOLDOWN_MS;
+    this.lastPinchDist = 0;
+    this.cancelSweep();
+    // Drop suppressed IDs for pointers that have already lifted
+    const downIds = new Set(
+      [this.input.pointer1, this.input.pointer2, this.input.pointer3, this.input.pointer4]
+        .filter((p): p is Phaser.Input.Pointer => Boolean(p && p.isDown))
+        .map((p) => p.id),
+    );
+    for (const id of Array.from(this.suppressedPointerIds)) {
+      if (!downIds.has(id)) {
+        this.suppressedPointerIds.delete(id);
+      }
+    }
   }
 
   private computeLayout(): void {
@@ -312,12 +618,12 @@ export class PrintFarmScene extends Phaser.Scene {
 
     this.backdrop.clear();
     this.backdrop.fillGradientStyle(0x0f172a, 0x0f172a, 0x1e293b, 0x172033, 1);
-    this.backdrop.fillRect(0, 0, w, h);
+    this.backdrop.fillRect(-w, -h, w * 3, h * 3);
 
     this.backdrop.fillStyle(0x334155, 0.25);
     const step = 36;
-    for (let gx = step / 2; gx < w; gx += step) {
-      for (let gy = step / 2; gy < h; gy += step) {
+    for (let gx = -w + step / 2; gx < w * 2; gx += step) {
+      for (let gy = -h + step / 2; gy < h * 2; gy += step) {
         this.backdrop.fillRect(gx - 1, gy - 1, 2, 2);
       }
     }
@@ -329,15 +635,6 @@ export class PrintFarmScene extends Phaser.Scene {
     );
     const spanTiles = Math.min(GRID_COLS, (bbox.maxCol - bbox.minCol + bbox.maxRow - bbox.minRow + 2) * 0.5);
     const dioramaW = spanTiles * TILE_W * this.gridScale;
-    this.backdrop.fillStyle(0x38bdf8, 0.055);
-    this.backdrop.fillCircle(center.x, center.y, dioramaW * 0.62);
-    this.backdrop.fillStyle(0x0f172a, 0.16);
-    this.backdrop.fillEllipse(
-      center.x,
-      center.y + TILE_H * 2.65 * this.gridScale,
-      dioramaW * 0.96,
-      dioramaW * 0.34,
-    );
 
     const hw = TILE_W * 0.5 * this.gridScale;
     const hh = TILE_H * 0.5 * this.gridScale;
@@ -358,6 +655,15 @@ export class PrintFarmScene extends Phaser.Scene {
     };
 
     this.slabGraphics.clear();
+    this.slabGraphics.fillStyle(0x38bdf8, 0.055);
+    this.slabGraphics.fillCircle(center.x, center.y, dioramaW * 0.62);
+    this.slabGraphics.fillStyle(0x0f172a, 0.16);
+    this.slabGraphics.fillEllipse(
+      center.x,
+      center.y + TILE_H * 2.65 * this.gridScale,
+      dioramaW * 0.96,
+      dioramaW * 0.34,
+    );
     this.slabGraphics.fillStyle(0x020617, 0.42);
     this.slabGraphics.beginPath();
     this.slabGraphics.moveTo(leftCorner.x, leftCorner.y + thickness + 10);
@@ -687,7 +993,8 @@ export class PrintFarmScene extends Phaser.Scene {
     const store = useGameStore.getState();
     if (store.buildMode || store.movingMachineCoords || store.draggingMaterial) return;
     let usedNow = getUsedStorage(store.filament, store.finishedInventory);
-    const pickupHitRadius = Math.max(24, 34 * this.gridScale);
+    const camZoom = Math.max(MIN_CAMERA_ZOOM, this.cameras.main.zoom);
+    const pickupHitRadius = Math.max(24 / camZoom, 34 * this.gridScale);
 
     const candidateIds = new Set<string>();
 
@@ -767,12 +1074,13 @@ export class PrintFarmScene extends Phaser.Scene {
     this.sweepTrail = this.sweepTrail.filter((pt) => now - pt.at <= 240);
     if (this.sweepTrail.length === 0) return;
 
+    const camZoom = Math.max(MIN_CAMERA_ZOOM, this.cameras.main.zoom);
     for (let i = 1; i < this.sweepTrail.length; i++) {
       const prev = this.sweepTrail[i - 1];
       const cur = this.sweepTrail[i];
       const age = (now - cur.at) / 240;
       const alpha = Math.max(0, 0.55 * (1 - age));
-      const width = Math.max(1.5, 6 * (1 - age));
+      const width = Math.max(1.5, 6 * (1 - age)) / camZoom;
       this.sweepTrailGraphics.lineStyle(width, 0x67e8f9, alpha);
       this.sweepTrailGraphics.beginPath();
       this.sweepTrailGraphics.moveTo(prev.x, prev.y);
@@ -781,7 +1089,7 @@ export class PrintFarmScene extends Phaser.Scene {
     }
 
     const head = this.sweepTrail[this.sweepTrail.length - 1];
-    this.sweepTrailGraphics.lineStyle(2, 0xfef08a, 0.75);
+    this.sweepTrailGraphics.lineStyle(2 / camZoom, 0xfef08a, 0.75);
     this.sweepTrailGraphics.strokeCircle(head.x, head.y, 13 * Math.max(0.85, this.gridScale));
   }
 
@@ -822,9 +1130,12 @@ export class PrintFarmScene extends Phaser.Scene {
     ) {
       if (isFrontierTile(row, col, store.unlockedTiles, GRID_ROWS) && this.game?.canvas) {
         const pos = this.isoToScreen(row, col);
+        const cam = this.cameras.main;
+        const viewX = (pos.x - cam.scrollX - cam.width * 0.5) * cam.zoom + cam.width * 0.5;
+        const viewY = (pos.y - cam.scrollY - cam.height * 0.5) * cam.zoom + cam.height * 0.5;
         const rect = this.game.canvas.getBoundingClientRect();
-        const cssX = (pos.x / this.scale.width) * rect.width;
-        const cssY = (pos.y / this.scale.height) * rect.height;
+        const cssX = (viewX / this.scale.width) * rect.width;
+        const cssY = (viewY / this.scale.height) * rect.height;
         store.selectFrontierTile(row, col, cssX, cssY);
       } else {
         store.closeFrontierConfirm();
@@ -1050,6 +1361,15 @@ export class PrintFarmScene extends Phaser.Scene {
       event: Phaser.Types.Input.EventData,
     ) => {
       event.stopPropagation();
+      if (this.getActiveTouchPointers()) {
+        this.startOrUpdatePinch();
+        return;
+      }
+      if (this.isPinching || Date.now() < this.pinchCooldownUntil) {
+        this.cancelSweep();
+        return;
+      }
+      this.suppressedPointerIds.delete(pointer.id);
       const worldPt = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
       this.beginSweep(pointer.x, pointer.y, worldPt.x, worldPt.y);
       this.onPickupPressed(entity.id);
@@ -1613,6 +1933,11 @@ export class PrintFarmScene extends Phaser.Scene {
 
   update(): void {
     if (this.isDestroyed) return;
+    if (this.getActiveTouchPointers()) {
+      this.startOrUpdatePinch();
+    } else if (this.isPinching) {
+      this.endPinch();
+    }
     const now = Date.now();
     this.renderSweepTrail(now);
     const state = useGameStore.getState();
