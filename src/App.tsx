@@ -7,6 +7,7 @@ import { InspectorDrawer } from './components/InspectorDrawer';
 import { OrderBoard } from './components/OrderBoard';
 import { RotateOverlay } from './components/RotateOverlay';
 import { StorageModal } from './components/StorageModal';
+import { TileUnlockPopover } from './components/TileUnlockPopover';
 import { TopHud } from './components/TopHud';
 import { useGameStore } from './store/gameStore';
 
@@ -19,6 +20,7 @@ export function App() {
   const setDraggingMaterial = useGameStore((s) => s.setDraggingMaterial);
   const closeStorageModal = useGameStore((s) => s.closeStorageModal);
   const closeBuildCatalog = useGameStore((s) => s.closeBuildCatalog);
+  const closeFrontierConfirm = useGameStore((s) => s.closeFrontierConfirm);
 
   // Auto-save periodically, tick contract cooldowns & failure resolution, handle Escape
   useEffect(() => {
@@ -50,6 +52,7 @@ export function App() {
         setDraggingMaterial(null);
         closeStorageModal();
         closeBuildCatalog();
+        closeFrontierConfirm();
       }
     };
 
@@ -73,6 +76,7 @@ export function App() {
     setDraggingMaterial,
     closeStorageModal,
     closeBuildCatalog,
+    closeFrontierConfirm,
   ]);
 
   return (
@@ -85,6 +89,7 @@ export function App() {
         <BottomBar />
         <BuildCatalogDrawer />
         <InspectorDrawer />
+        <TileUnlockPopover />
         <StorageModal />
       </section>
       <RotateOverlay />

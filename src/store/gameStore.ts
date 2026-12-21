@@ -19,29 +19,31 @@ import {
   STARTING_STATE,
   STORAGE_KEY,
   STORAGE_TIERS,
+  buildCenteredSquareTiles,
   clampMachineLevel,
   clampRecyclerTechLevel,
   clampStorageTier,
-  clampUnlockedGridSize,
   createEmptyFilament,
   createEmptyInventory,
   getFilamentSellQuote,
   getMaxStorageForTier,
-  getNextGarageExpansion,
   getNextPrinterUpgradeCost,
   getNextRecyclerTechCost,
   getNextStorageTier,
+  getNextTileUnlockCost,
   getOrderStatsForLevel,
   getPrinterFailRate,
   getRecyclerCycleMsForTech,
   getRecyclerFailRate,
   getUsedStorage,
+  isFrontierTile,
   isTileUnlocked,
+  parseTileKey,
+  tileKey,
   type ContractRequirement,
   type FilamentMaterial,
   type FilamentStock,
   type FinishedInventory,
-  type GridSize,
   type MachineType,
   type OrderId,
 } from '../config/gameConfig';
@@ -105,7 +107,7 @@ export interface PersistedGameState {
   version: number;
   saveVersion: number;
   facilityTier: number;
-  unlockedGridSize: GridSize;
+  unlockedTiles: string[];
   coins: number;
   gems: number;
   filament: FilamentStock;
@@ -151,8 +153,11 @@ export interface GameActions {
   upgradeStorage: () => boolean;
   upgradeRecyclerTech: () => boolean;
   unlockPetg: () => boolean;
-  /** Expand the current facility's unlocked grid (5x5 -> 7x7 -> 9x9) */
-  expandGarage: () => boolean;
+  /** Select a frontier tile to show the confirmation popover */
+  selectFrontierTile: (row: number, col: number, screenX: number, screenY: number) => void;
+  closeFrontierConfirm: () => void;
+  /** Unlock an adjacent orthogonal frontier tile in the 9x9 Home Garage */
+  unlockTile: (row: number, col: number) => { success: boolean };
   upgradeMachine: (row: number, col: number) => boolean;
   sellFilament: (material?: FilamentMaterial, amount?: number) => boolean;
   /** Quick-sell 1 finished print for lower Coins than Customer Orders */
@@ -185,7 +190,7 @@ export interface GameActions {
 export interface GameState {
   saveVersion: number;
   facilityTier: number;
-  unlockedGridSize: GridSize;
+  unlockedTiles: string[];
   coins: number;
   gems: number;
   filament: FilamentStock;
@@ -206,6 +211,7 @@ export interface GameState {
   draggingMaterial: FilamentMaterial | null;
   movingMachineCoords: { row: number; col: number } | null;
   selectedMachineCoords: { row: number; col: number } | null;
+  frontierConfirmTile: { row: number; col: number; screenX: number; screenY: number } | null;
   inspectorTab: InspectorTab;
   storagePulseAt: number;
   pendingFeedback: FloatingFeedback[];
@@ -294,7 +300,7 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
   return {
     saveVersion: SAVE_VERSION,
     facilityTier: STARTING_STATE.facilityTier,
-    unlockedGridSize: STARTING_STATE.unlockedGridSize,
+    unlockedTiles: [...STARTING_STATE.unlockedTiles],
     coins: STARTING_STATE.coins,
     gems: STARTING_STATE.gems,
     filament: { ...STARTING_STATE.filament },
@@ -315,6 +321,7 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
     draggingMaterial: null,
     movingMachineCoords: null,
     selectedMachineCoords: null,
+    frontierConfirmTile: null,
     inspectorTab: 'orders',
     storagePulseAt: 0,
     lastSavedAt: Date.now(),
@@ -539,7 +546,12 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
     const raw = window.localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialState();
     const parsed = JSON.parse(raw) as
-      | (Partial<PersistedGameState> & { filament?: unknown; version?: number; saveVersion?: number })
+      | (Partial<PersistedGameState> & {
+          filament?: unknown;
+          version?: number;
+          saveVersion?: number;
+          unlockedGridSize?: number;
+        })
       | null;
     if (!parsed || typeof parsed !== 'object') {
       return createInitialState();
@@ -594,13 +606,52 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       typeof parsed.facilityTier === 'number' && Number.isFinite(parsed.facilityTier)
         ? Math.max(1, Math.floor(parsed.facilityTier))
         : 1;
-    const unlockedGridSize =
-      detectedSaveVersion < 2 ? 5 : clampUnlockedGridSize(parsed.unlockedGridSize);
+
+    let unlockedTiles: string[];
+    if (detectedSaveVersion < 4) {
+      const legacySize =
+        detectedSaveVersion < 2
+          ? 5
+          : parsed.unlockedGridSize === 9
+            ? 9
+            : parsed.unlockedGridSize === 7
+              ? 7
+              : 5;
+      const set = new Set<string>(buildCenteredSquareTiles(legacySize, GRID_ROWS));
+      // Defensive: ensure every existing machine tile stays unlocked
+      for (let r = 0; r < GRID_ROWS; r++) {
+        for (let c = 0; c < GRID_COLS; c++) {
+          if (migratedGrid[r][c]) {
+            set.add(tileKey(r, c));
+          }
+        }
+      }
+      unlockedTiles = Array.from(set);
+    } else {
+      const rawTiles = (parsed as Partial<PersistedGameState>).unlockedTiles;
+      const set = new Set<string>();
+      if (Array.isArray(rawTiles)) {
+        for (const k of rawTiles) {
+          if (typeof k === 'string') {
+            const p = parseTileKey(k, GRID_ROWS);
+            if (p) set.add(tileKey(p.row, p.col));
+          }
+        }
+      }
+      for (let r = 0; r < GRID_ROWS; r++) {
+        for (let c = 0; c < GRID_COLS; c++) {
+          if (migratedGrid[r][c]) {
+            set.add(tileKey(r, c));
+          }
+        }
+      }
+      unlockedTiles = set.size > 0 ? Array.from(set) : [...STARTING_STATE.unlockedTiles];
+    }
 
     return {
       saveVersion: SAVE_VERSION,
       facilityTier,
-      unlockedGridSize,
+      unlockedTiles,
       coins: Math.max(0, Math.floor(parsed.coins)),
       gems: Math.max(0, Math.floor(parsed.gems)),
       filament: migratedFilament,
@@ -627,6 +678,7 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       draggingMaterial: null,
       movingMachineCoords: null,
       selectedMachineCoords: null,
+      frontierConfirmTile: null,
       inspectorTab: 'orders',
       storagePulseAt: 0,
       lastSavedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
@@ -643,7 +695,7 @@ function writePersistedState(state: GameState): number {
       version: SAVE_VERSION,
       saveVersion: SAVE_VERSION,
       facilityTier: state.facilityTier,
-      unlockedGridSize: state.unlockedGridSize,
+      unlockedTiles: state.unlockedTiles,
       coins: state.coins,
       gems: state.gems,
       filament: state.filament,
@@ -762,6 +814,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           draggingMaterial: null,
           movingMachineCoords: null,
           selectedMachineCoords: null,
+          frontierConfirmTile: null,
         };
       });
     },
@@ -771,6 +824,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         storageModalOpen: true,
         storageModalTab: tab ?? state.storageModalTab,
         buildCatalogOpen: false,
+        frontierConfirmTile: null,
       }));
     },
 
@@ -793,6 +847,7 @@ export const useGameStore = create<GameStore>((set, get) => {
                 storageModalOpen: false,
                 buildMode: null,
                 movingMachineCoords: null,
+                frontierConfirmTile: null,
               }
             : {}),
         };
@@ -807,7 +862,14 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (material === 'petg' && !get().petgUnlocked) return;
       set({
         draggingMaterial: material,
-        ...(material ? { buildMode: null, buildCatalogOpen: false, movingMachineCoords: null } : {}),
+        ...(material
+          ? {
+              buildMode: null,
+              buildCatalogOpen: false,
+              movingMachineCoords: null,
+              frontierConfirmTile: null,
+            }
+          : {}),
       });
     },
 
@@ -824,6 +886,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         buildCatalogOpen: false,
         draggingMaterial: null,
         movingMachineCoords: null,
+        frontierConfirmTile: null,
       });
     },
 
@@ -843,6 +906,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         selectedMachineCoords: null,
         buildMode: null,
         draggingMaterial: null,
+        frontierConfirmTile: null,
       });
     },
 
@@ -854,7 +918,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const state = get();
       const from = state.movingMachineCoords;
       if (!from || !isValidCoord(toRow, toCol)) return false;
-      if (!isTileUnlocked(toRow, toCol, state.unlockedGridSize, GRID_ROWS)) return false;
+      if (!isTileUnlocked(toRow, toCol, state.unlockedTiles)) return false;
       if (state.grid[toRow][toCol] !== null) return false;
       const entity = state.grid[from.row][from.col];
       if (!entity) {
@@ -1062,39 +1126,73 @@ export const useGameStore = create<GameStore>((set, get) => {
       return true;
     },
 
-    expandGarage: () => {
+    selectFrontierTile: (row, col, screenX, screenY) => {
       const state = get();
-      const next = getNextGarageExpansion(state.facilityTier, state.unlockedGridSize);
-      if (!next) return false;
-      if (state.coins < next.costCoins || state.gems < next.costGems) return false;
+      if (!isFrontierTile(row, col, state.unlockedTiles, GRID_ROWS)) {
+        if (state.frontierConfirmTile) {
+          set({ frontierConfirmTile: null });
+        }
+        return;
+      }
+      set({
+        frontierConfirmTile: { row, col, screenX, screenY },
+        selectedMachineCoords: null,
+        buildCatalogOpen: false,
+      });
+    },
 
-      const nextCoins = state.coins - next.costCoins;
-      const nextGems = state.gems - next.costGems;
-      const nextSize = next.toSize;
-      const center = Math.floor(GRID_ROWS / 2);
+    closeFrontierConfirm: () => {
+      if (get().frontierConfirmTile) {
+        set({ frontierConfirmTile: null });
+      }
+    },
+
+    unlockTile: (row, col) => {
+      const state = get();
+      if (!isFrontierTile(row, col, state.unlockedTiles, GRID_ROWS)) {
+        return { success: false };
+      }
+      const cost = getNextTileUnlockCost(state.unlockedTiles.length);
+      if (state.coins < cost.coins || state.gems < cost.gems) {
+        const pendingFeedback = queueFeedback(
+          state.pendingFeedback,
+          row,
+          col,
+          state.coins < cost.coins ? `Need ${cost.coins}c!` : `Need ${cost.gems} Gems!`,
+          '#f87171',
+        );
+        set({ pendingFeedback });
+        return { success: false };
+      }
+
+      const nextCoins = state.coins - cost.coins;
+      const nextGems = state.gems - cost.gems;
+      const nextUnlocked = [...state.unlockedTiles, tileKey(row, col)];
       const pendingFeedback = queueFeedback(
         state.pendingFeedback,
-        center,
-        center,
-        `Garage ${nextSize}×${nextSize}!`,
+        row,
+        col,
+        'Tile Cleared!',
         '#34d399',
       );
       const updated: GameState = {
         ...state,
         coins: nextCoins,
         gems: nextGems,
-        unlockedGridSize: nextSize,
+        unlockedTiles: nextUnlocked,
+        frontierConfirmTile: null,
         pendingFeedback,
       };
       const savedAt = writePersistedState(updated);
       set({
         coins: nextCoins,
         gems: nextGems,
-        unlockedGridSize: nextSize,
+        unlockedTiles: nextUnlocked,
+        frontierConfirmTile: null,
         pendingFeedback,
         lastSavedAt: savedAt,
       });
-      return true;
+      return { success: true };
     },
 
     upgradeMachine: (row, col) => {
@@ -1190,7 +1288,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const state = get();
       const mode = state.buildMode;
       if (!mode || !isValidCoord(row, col)) return false;
-      if (!isTileUnlocked(row, col, state.unlockedGridSize, GRID_ROWS)) return false;
+      if (!isTileUnlocked(row, col, state.unlockedTiles)) return false;
       if (state.grid[row][col] !== null) return false;
       const cfg = MACHINES[mode];
       if (state.coins < cfg.costCoins) {
@@ -1581,7 +1679,11 @@ export const useGameStore = create<GameStore>((set, get) => {
     handleTileTap: (row, col) => {
       const state = get();
       if (!isValidCoord(row, col)) return { action: 'none' };
-      const unlocked = isTileUnlocked(row, col, state.unlockedGridSize, GRID_ROWS);
+      const unlocked = isTileUnlocked(row, col, state.unlockedTiles);
+
+      if (state.frontierConfirmTile) {
+        set({ frontierConfirmTile: null });
+      }
 
       if (state.movingMachineCoords) {
         if (!unlocked) return { action: 'error' };

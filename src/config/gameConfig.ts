@@ -80,22 +80,11 @@ export interface ContractTemplate {
   requiresPetg?: boolean;
 }
 
-export type GridSize = 5 | 7 | 9;
-
-export interface GridExpansionTier {
-  fromSize: GridSize;
-  toSize: GridSize;
-  addedTiles: number;
-  costCoins: number;
-  costGems: number;
-}
-
 export interface FacilityConfig {
   tier: number;
   name: string;
   maxGridSize: number;
-  startingGridSize: GridSize;
-  expansions: GridExpansionTier[];
+  startingGridSize: number;
 }
 
 export interface StorageTierConfig {
@@ -113,7 +102,7 @@ export interface StorageUpgradeInfo {
   costGems: number;
 }
 
-export const SAVE_VERSION = 3;
+export const SAVE_VERSION = 4;
 
 export const FACILITIES: FacilityConfig[] = [
   {
@@ -121,10 +110,6 @@ export const FACILITIES: FacilityConfig[] = [
     name: 'Home Garage',
     maxGridSize: 9,
     startingGridSize: 5,
-    expansions: [
-      { fromSize: 5, toSize: 7, addedTiles: 24, costCoins: 400, costGems: 15 },
-      { fromSize: 7, toSize: 9, addedTiles: 32, costCoins: 1200, costGems: 40 },
-    ],
   },
 ];
 
@@ -208,6 +193,32 @@ export const STORAGE_TIERS: StorageTierConfig[] = [
   { tier: 5, slots: 120, costCoins: 2000, costGems: 60 },
 ];
 
+export function tileKey(row: number, col: number): string {
+  return `${row},${col}`;
+}
+
+export function parseTileKey(key: string, maxGridSize = GRID_ROWS): { row: number; col: number } | null {
+  const parts = key.split(',');
+  if (parts.length !== 2) return null;
+  const row = Number(parts[0]);
+  const col = Number(parts[1]);
+  if (!Number.isInteger(row) || !Number.isInteger(col)) return null;
+  if (row < 0 || row >= maxGridSize || col < 0 || col >= maxGridSize) return null;
+  return { row, col };
+}
+
+export function buildCenteredSquareTiles(gridSize: number, maxGridSize = GRID_ROWS): string[] {
+  const clamped = Math.max(1, Math.min(maxGridSize, Math.floor(gridSize)));
+  const pad = Math.floor((maxGridSize - clamped) / 2);
+  const keys: string[] = [];
+  for (let r = pad; r < pad + clamped; r++) {
+    for (let c = pad; c < pad + clamped; c++) {
+      keys.push(tileKey(r, c));
+    }
+  }
+  return keys;
+}
+
 export const STARTING_STATE = {
   coins: 100,
   gems: 0,
@@ -216,8 +227,8 @@ export const STARTING_STATE = {
   recyclerTechLevel: 1,
   petgUnlocked: false,
   facilityTier: 1,
-  unlockedGridSize: 5 as GridSize,
-  // Centered inside the 9x9 Home Garage (unlocked 5x5 occupies rows 2..6, cols 2..6)
+  // Centered 5x5 inside the 9x9 Home Garage (rows 2..6, cols 2..6 = 25 tiles)
+  unlockedTiles: buildCenteredSquareTiles(5, GRID_ROWS),
   placements: [
     { row: 3, col: 3, type: 'recycler' as MachineType },
     { row: 4, col: 4, type: 'printer' as MachineType },
@@ -626,35 +637,93 @@ export function getFacilityConfig(tier: number): FacilityConfig {
   return FACILITIES.find((f) => f.tier === tier) ?? FACILITIES[0];
 }
 
-export function clampUnlockedGridSize(size: number | undefined): GridSize {
-  if (size === 9) return 9;
-  if (size === 7) return 7;
-  return 5;
-}
+export const STARTING_UNLOCKED_TILE_COUNT = 25;
 
-export function getNextGarageExpansion(
-  facilityTier: number,
-  unlockedGridSize: GridSize,
-): GridExpansionTier | null {
-  const facility = getFacilityConfig(facilityTier);
-  return facility.expansions.find((e) => e.fromSize === unlockedGridSize) ?? null;
-}
-
-/**
- * Returns true if (row, col) falls inside the centered unlocked square of size
- * `unlockedGridSize` inside a facility grid of size `maxGridSize`.
- */
+/** Checks if `"row,col"` is inside `unlockedTiles`. */
 export function isTileUnlocked(
   row: number,
   col: number,
-  unlockedGridSize: number,
+  unlockedTiles: readonly string[],
+): boolean {
+  return unlockedTiles.includes(tileKey(row, col));
+}
+
+/**
+ * Returns true if (row, col) is currently locked AND shares an orthogonal
+ * edge (North, South, East, or West) with at least one unlocked tile.
+ */
+export function isFrontierTile(
+  row: number,
+  col: number,
+  unlockedTiles: readonly string[],
   maxGridSize = GRID_ROWS,
 ): boolean {
-  const pad = Math.floor((maxGridSize - unlockedGridSize) / 2);
+  if (row < 0 || row >= maxGridSize || col < 0 || col >= maxGridSize) return false;
+  const set = new Set(unlockedTiles);
+  if (set.has(tileKey(row, col))) return false;
   return (
-    row >= pad &&
-    row < pad + unlockedGridSize &&
-    col >= pad &&
-    col < pad + unlockedGridSize
+    set.has(tileKey(row - 1, col)) ||
+    set.has(tileKey(row + 1, col)) ||
+    set.has(tileKey(row, col - 1)) ||
+    set.has(tileKey(row, col + 1))
   );
+}
+
+/**
+ * Progressive tile-by-tile clearing cost beyond the initial 25 tiles:
+ * - First 16 extra tiles (`n < 16`): Coins only (`25 + 15 * n`).
+ * - Remaining tiles (`n >= 16`): Coins (`265 + 25 * (n - 16)`) + Gems (`min(5, 1 + floor((n - 16) / 10))`).
+ */
+export function getNextTileUnlockCost(unlockedCount: number): { coins: number; gems: number } {
+  const n = Math.max(0, Math.floor(unlockedCount) - STARTING_UNLOCKED_TILE_COUNT);
+  if (n < 16) {
+    return { coins: 25 + 15 * n, gems: 0 };
+  }
+  return {
+    coins: 265 + 25 * (n - 16),
+    gems: Math.min(5, 1 + Math.floor((n - 16) / 10)),
+  };
+}
+
+/**
+ * Computes min/max row & col across `unlockedTiles`, padded by +1 tile on every
+ * side (clamped to `0..maxGridSize-1`) so frontier tiles stay visible and tappable.
+ */
+export function getUnlockedBoundingBox(
+  unlockedTiles: readonly string[],
+  maxGridSize = GRID_ROWS,
+): { minRow: number; maxRow: number; minCol: number; maxCol: number } {
+  let minR = maxGridSize - 1;
+  let maxR = 0;
+  let minC = maxGridSize - 1;
+  let maxC = 0;
+  let found = false;
+
+  for (const key of unlockedTiles) {
+    const parsed = parseTileKey(key, maxGridSize);
+    if (!parsed) continue;
+    found = true;
+    if (parsed.row < minR) minR = parsed.row;
+    if (parsed.row > maxR) maxR = parsed.row;
+    if (parsed.col < minC) minC = parsed.col;
+    if (parsed.col > maxC) maxC = parsed.col;
+  }
+
+  if (!found) {
+    const center = Math.floor(maxGridSize / 2);
+    const half = 2;
+    return {
+      minRow: Math.max(0, center - half - 1),
+      maxRow: Math.min(maxGridSize - 1, center + half + 1),
+      minCol: Math.max(0, center - half - 1),
+      maxCol: Math.min(maxGridSize - 1, center + half + 1),
+    };
+  }
+
+  return {
+    minRow: Math.max(0, minR - 1),
+    maxRow: Math.min(maxGridSize - 1, maxR + 1),
+    minCol: Math.max(0, minC - 1),
+    maxCol: Math.min(maxGridSize - 1, maxC + 1),
+  };
 }

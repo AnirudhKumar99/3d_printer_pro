@@ -6,8 +6,11 @@ import {
   MAX_MACHINE_LEVEL,
   TILE_H,
   TILE_W,
+  getUnlockedBoundingBox,
   getUsedStorage,
+  isFrontierTile,
   isTileUnlocked,
+  parseTileKey,
   type FilamentMaterial,
   type MachineType,
   type OrderId,
@@ -74,8 +77,10 @@ export class PrintFarmScene extends Phaser.Scene {
   private backdrop!: Phaser.GameObjects.Graphics;
   private slabGraphics!: Phaser.GameObjects.Graphics;
   private floorTiles: Phaser.GameObjects.Image[][] = [];
+  private clutterSprites: Phaser.GameObjects.Image[][] = [];
   private highlightTiles: Phaser.GameObjects.Image[][] = [];
   private highlightPulseTween: Phaser.Tweens.Tween | null = null;
+  private frontierGraphics!: Phaser.GameObjects.Graphics;
   private hoverDiamond!: Phaser.GameObjects.Graphics;
   private selectionDiamond!: Phaser.GameObjects.Graphics;
 
@@ -85,7 +90,8 @@ export class PrintFarmScene extends Phaser.Scene {
   private unregisterGridBridge: (() => void) | null = null;
   private isDestroyed = false;
   private lastModeKey: string | null = null;
-  private lastUnlockedSize = 5;
+  private lastUnlockedTilesKey = '';
+  private lastUnlockedSet = new Set<string>();
   private hoveredTile: { row: number; col: number } | null = null;
 
   // Sweep-to-Collect state
@@ -108,12 +114,15 @@ export class PrintFarmScene extends Phaser.Scene {
 
     this.backdrop = this.add.graphics().setDepth(-300);
     this.slabGraphics = this.add.graphics().setDepth(-200);
+    this.frontierGraphics = this.add.graphics().setDepth(-46);
     this.selectionDiamond = this.add.graphics().setDepth(-45);
     this.hoverDiamond = this.add.graphics().setDepth(-40);
     this.sweepTrailGraphics = this.add.graphics().setDepth(1300);
 
     this.createFloorGrid();
-    this.lastUnlockedSize = useGameStore.getState().unlockedGridSize;
+    const initialTiles = useGameStore.getState().unlockedTiles;
+    this.lastUnlockedSet = new Set(initialTiles);
+    this.lastUnlockedTilesKey = initialTiles.join('|');
     this.computeLayout();
     this.drawBackdropAndSlab();
     this.layoutFloorGrid();
@@ -190,8 +199,10 @@ export class PrintFarmScene extends Phaser.Scene {
         const coords = this.screenToGrid(startPt.x, startPt.y);
         if (coords) {
           this.onTilePressed(coords.row, coords.col);
-        } else if (pointer.button === 0 && useGameStore.getState().selectedMachineCoords) {
-          useGameStore.getState().closeInspector();
+        } else if (pointer.button === 0) {
+          const st = useGameStore.getState();
+          if (st.selectedMachineCoords) st.closeInspector();
+          if (st.frontierConfirmTile) st.closeFrontierConfirm();
         }
       }
     };
@@ -232,9 +243,11 @@ export class PrintFarmScene extends Phaser.Scene {
 
   private handleResize(): void {
     if (this.isDestroyed) return;
+    useGameStore.getState().closeFrontierConfirm();
     this.computeLayout();
     this.drawBackdropAndSlab();
     this.layoutFloorGrid();
+    this.applyFloorTileStates();
     this.machineVisuals.forEach((v) => this.positionMachineVisual(v, false));
     this.drawSelectionHighlight();
     this.drawHoverHighlight();
@@ -246,23 +259,26 @@ export class PrintFarmScene extends Phaser.Scene {
 
     const totalGridW = GRID_COLS * TILE_W;
     const totalGridH = GRID_ROWS * TILE_H;
-    const unlockedSize = useGameStore.getState().unlockedGridSize;
+    const unlockedTiles = useGameStore.getState().unlockedTiles;
+    const bbox = getUnlockedBoundingBox(unlockedTiles, GRID_ROWS);
 
-    // Frame the active unlocked zone (+ slight peek of dimmed outer expansion tiles)
-    const focusSize = Math.min(GRID_COLS, unlockedSize + (unlockedSize < GRID_COLS ? 1.15 : 0));
+    // Bounding-box auto-fit with +1 tile padding on each side so frontier tiles stay visible and tappable
+    const spanW = (bbox.maxCol - bbox.minCol + bbox.maxRow - bbox.minRow + 2) * (TILE_W * 0.5);
+    const spanH = (bbox.maxRow - bbox.minRow + bbox.maxCol - bbox.minCol + 2) * (TILE_H * 0.5);
     const isCompactLandscape = w < 1024 || h <= 520;
     const maxW = isCompactLandscape ? w * 0.86 : w * 0.54;
     const maxH = isCompactLandscape ? h * 0.68 : h * 0.60;
     const verticalHeadroom = isCompactLandscape ? 88 : 112;
     this.gridScale = Math.min(
-      maxW / Math.min(totalGridW, focusSize * TILE_W),
-      maxH / Math.min(totalGridH + verticalHeadroom, focusSize * TILE_H + verticalHeadroom),
+      maxW / Math.min(totalGridW, spanW),
+      maxH / Math.min(totalGridH + verticalHeadroom, spanH + verticalHeadroom),
     );
 
-    const visualSpanH = (GRID_ROWS - 1) * (TILE_H * this.gridScale);
+    const midU = (bbox.minCol + bbox.maxCol - (bbox.minRow + bbox.maxRow)) * 0.5 * (TILE_W * 0.5);
+    const midV = (bbox.minRow + bbox.maxRow + bbox.minCol + bbox.maxCol) * 0.5 * (TILE_H * 0.5);
     const desiredCenterY = h * 0.50;
-    this.originX = w * 0.5;
-    this.originY = desiredCenterY - visualSpanH * 0.5;
+    this.originX = w * 0.5 - midU * this.gridScale;
+    this.originY = desiredCenterY - midV * this.gridScale;
   }
 
   private isoToScreen(row: number, col: number): { x: number; y: number } {
@@ -305,9 +321,13 @@ export class PrintFarmScene extends Phaser.Scene {
       }
     }
 
-    const center = this.isoToScreen(Math.floor(GRID_ROWS / 2), Math.floor(GRID_COLS / 2));
-    const unlockedSize = useGameStore.getState().unlockedGridSize;
-    const dioramaW = Math.min(GRID_COLS, unlockedSize + 1) * TILE_W * this.gridScale;
+    const bbox = getUnlockedBoundingBox(useGameStore.getState().unlockedTiles, GRID_ROWS);
+    const center = this.isoToScreen(
+      (bbox.minRow + bbox.maxRow) * 0.5,
+      (bbox.minCol + bbox.maxCol) * 0.5,
+    );
+    const spanTiles = Math.min(GRID_COLS, (bbox.maxCol - bbox.minCol + bbox.maxRow - bbox.minRow + 2) * 0.5);
+    const dioramaW = spanTiles * TILE_W * this.gridScale;
     this.backdrop.fillStyle(0x38bdf8, 0.055);
     this.backdrop.fillCircle(center.x, center.y, dioramaW * 0.62);
     this.backdrop.fillStyle(0x0f172a, 0.16);
@@ -386,15 +406,29 @@ export class PrintFarmScene extends Phaser.Scene {
 
   private createFloorGrid(): void {
     this.floorTiles = [];
+    this.clutterSprites = [];
     this.highlightTiles = [];
+    const clutterTextures = [
+      TEXTURE_KEYS.clutterBoxes,
+      TEXTURE_KEYS.clutterPallet,
+      TEXTURE_KEYS.clutterBarrel,
+    ];
     for (let r = 0; r < GRID_ROWS; r++) {
       const fRow: Phaser.GameObjects.Image[] = [];
+      const cRow: Phaser.GameObjects.Image[] = [];
       const hRow: Phaser.GameObjects.Image[] = [];
       for (let c = 0; c < GRID_COLS; c++) {
         const tile = this.add.image(0, 0, TEXTURE_KEYS.floorTile);
         tile.setOrigin(0.5, 0.5);
         tile.setDepth(-100 + (r + c) * 0.01);
         fRow.push(tile);
+
+        const clutterTex = clutterTextures[(r * 7 + c * 13) % clutterTextures.length];
+        const clutter = this.add.image(0, 0, clutterTex);
+        clutter.setOrigin(0.5, 66 / 96);
+        clutter.setDepth(r + c);
+        clutter.setVisible(false);
+        cRow.push(clutter);
 
         const hl = this.add.image(0, 0, TEXTURE_KEYS.floorHighlight);
         hl.setOrigin(0.5, 0.5);
@@ -403,6 +437,7 @@ export class PrintFarmScene extends Phaser.Scene {
         hRow.push(hl);
       }
       this.floorTiles.push(fRow);
+      this.clutterSprites.push(cRow);
       this.highlightTiles.push(hRow);
     }
 
@@ -422,69 +457,101 @@ export class PrintFarmScene extends Phaser.Scene {
       for (let c = 0; c < GRID_COLS; c++) {
         const pos = this.isoToScreen(r, c);
         this.floorTiles[r][c].setPosition(pos.x, pos.y).setScale(tileDrawScale);
+        this.clutterSprites[r][c].setPosition(pos.x, pos.y).setScale(tileDrawScale);
         this.highlightTiles[r][c].setPosition(pos.x, pos.y).setScale(tileDrawScale);
       }
     }
   }
 
   private applyFloorTileStates(): void {
-    const unlockedSize = useGameStore.getState().unlockedGridSize;
+    const unlockedTiles = useGameStore.getState().unlockedTiles;
+    this.frontierGraphics.clear();
+    const hw = TILE_W * 0.47 * this.gridScale;
+    const hh = TILE_H * 0.47 * this.gridScale;
+
     for (let r = 0; r < GRID_ROWS; r++) {
       for (let c = 0; c < GRID_COLS; c++) {
         const tile = this.floorTiles[r][c];
-        if (isTileUnlocked(r, c, unlockedSize, GRID_ROWS)) {
+        const clutter = this.clutterSprites[r][c];
+        if (isTileUnlocked(r, c, unlockedTiles)) {
           tile.clearTint();
           tile.setAlpha(1);
+          clutter.setVisible(false);
+        } else if (isFrontierTile(r, c, unlockedTiles, GRID_ROWS)) {
+          // Orthogonal frontier tile: slightly brighter + crisp subtle outline + tiny '+' cue (no price clutter)
+          tile.setTint(0x64748b);
+          tile.setAlpha(0.76);
+          clutter.setVisible(true);
+          clutter.setTint(0xe2e8f0);
+          clutter.setAlpha(0.95);
+
+          const pos = this.isoToScreen(r, c);
+          this.frontierGraphics.lineStyle(1.4, 0x34d399, 0.48);
+          this.frontierGraphics.beginPath();
+          this.frontierGraphics.moveTo(pos.x, pos.y - hh);
+          this.frontierGraphics.lineTo(pos.x + hw, pos.y);
+          this.frontierGraphics.lineTo(pos.x, pos.y + hh);
+          this.frontierGraphics.lineTo(pos.x - hw, pos.y);
+          this.frontierGraphics.closePath();
+          this.frontierGraphics.strokePath();
+
+          // Subtle low-clutter '+' near front corner
+          const plusY = pos.y + hh * 0.56;
+          const plusR = Math.max(2.6, 3.5 * this.gridScale);
+          this.frontierGraphics.lineStyle(1.5, 0x6ee7b7, 0.72);
+          this.frontierGraphics.beginPath();
+          this.frontierGraphics.moveTo(pos.x - plusR, plusY);
+          this.frontierGraphics.lineTo(pos.x + plusR, plusY);
+          this.frontierGraphics.moveTo(pos.x, plusY - plusR);
+          this.frontierGraphics.lineTo(pos.x, plusY + plusR);
+          this.frontierGraphics.strokePath();
         } else {
-          // Dimmed concrete outer expansion tiles
+          // Deeper locked concrete garage tile with dimmed clutter prop
           tile.setTint(0x475569);
           tile.setAlpha(0.5);
+          clutter.setVisible(true);
+          clutter.setTint(0x94a3b8);
+          clutter.setAlpha(0.72);
         }
       }
     }
   }
 
-  private animateExpansionBurst(prevSize: number, nextSize: number): void {
-    const center = Math.floor(GRID_ROWS / 2);
+  private animateNewlyUnlockedTiles(addedKeys: string[]): void {
     const hw = TILE_W * 0.48 * this.gridScale;
     const hh = TILE_H * 0.48 * this.gridScale;
-    for (let r = 0; r < GRID_ROWS; r++) {
-      for (let c = 0; c < GRID_COLS; c++) {
-        const wasUnlocked = isTileUnlocked(r, c, prevSize, GRID_ROWS);
-        const nowUnlocked = isTileUnlocked(r, c, nextSize, GRID_ROWS);
-        if (wasUnlocked || !nowUnlocked) continue;
+    for (const key of addedKeys) {
+      const parsed = parseTileKey(key, GRID_ROWS);
+      if (!parsed) continue;
+      const { row: r, col: c } = parsed;
+      const pos = this.isoToScreen(r, c);
+      const flash = this.add.graphics().setDepth(-30);
+      flash.fillStyle(0x34d399, 0.72);
+      flash.lineStyle(2, 0xa7f3d0, 1);
+      flash.beginPath();
+      flash.moveTo(pos.x, pos.y - hh);
+      flash.lineTo(pos.x + hw, pos.y);
+      flash.lineTo(pos.x, pos.y + hh);
+      flash.lineTo(pos.x - hw, pos.y);
+      flash.closePath();
+      flash.fillPath();
+      flash.strokePath();
+      this.spawnBurst(r, c, 0x34d399);
 
-        const pos = this.isoToScreen(r, c);
-        const dist = Math.hypot(r - center, c - center);
-        const flash = this.add.graphics().setDepth(-30);
-        flash.fillStyle(0x34d399, 0.72);
-        flash.lineStyle(2, 0xa7f3d0, 1);
-        flash.beginPath();
-        flash.moveTo(pos.x, pos.y - hh);
-        flash.lineTo(pos.x + hw, pos.y);
-        flash.lineTo(pos.x, pos.y + hh);
-        flash.lineTo(pos.x - hw, pos.y);
-        flash.closePath();
-        flash.fillPath();
-        flash.strokePath();
-        flash.setAlpha(0);
-
-        this.tweens.add({
-          targets: flash,
-          alpha: { from: 0.9, to: 0 },
-          delay: dist * 35,
-          duration: 650,
-          ease: 'Cubic.easeOut',
-          onComplete: () => flash.destroy(),
-        });
-      }
+      this.tweens.add({
+        targets: flash,
+        alpha: { from: 0.9, to: 0 },
+        duration: 550,
+        ease: 'Cubic.easeOut',
+        onComplete: () => flash.destroy(),
+      });
     }
   }
 
   private drawSelectionHighlight(): void {
     this.selectionDiamond.clear();
     const state = useGameStore.getState();
-    const sel = state.movingMachineCoords ?? state.selectedMachineCoords;
+    const sel = state.movingMachineCoords ?? state.selectedMachineCoords ?? state.frontierConfirmTile;
     if (!sel) return;
     const pos = this.isoToScreen(sel.row, sel.col);
     const hw = TILE_W * 0.49 * this.gridScale;
@@ -492,11 +559,13 @@ export class PrintFarmScene extends Phaser.Scene {
     const entity = state.grid[sel.row]?.[sel.col];
     const color = state.movingMachineCoords
       ? 0x38bdf8
-      : entity?.type === 'recycler'
-        ? 0x2dd4bf
-        : 0xfb923c;
+      : state.frontierConfirmTile && !state.selectedMachineCoords
+        ? 0x34d399
+        : entity?.type === 'recycler'
+          ? 0x2dd4bf
+          : 0xfb923c;
 
-    this.selectionDiamond.fillStyle(color, 0.2);
+    this.selectionDiamond.fillStyle(color, 0.22);
     this.selectionDiamond.beginPath();
     this.selectionDiamond.moveTo(pos.x, pos.y - hh);
     this.selectionDiamond.lineTo(pos.x + hw, pos.y);
@@ -515,20 +584,33 @@ export class PrintFarmScene extends Phaser.Scene {
     const { row, col } = this.hoveredTile;
     const state = useGameStore.getState();
     const cell = state.grid[row][col];
-    const unlocked = isTileUnlocked(row, col, state.unlockedGridSize, GRID_ROWS);
+    const unlocked = isTileUnlocked(row, col, state.unlockedTiles);
 
     if (!unlocked) {
-      // Subtle locked outline on outer expansion tiles
+      const frontier =
+        !state.buildMode &&
+        !state.movingMachineCoords &&
+        !state.draggingMaterial &&
+        isFrontierTile(row, col, state.unlockedTiles, GRID_ROWS);
       const pos = this.isoToScreen(row, col);
-      const hw = TILE_W * 0.46 * this.gridScale;
-      const hh = TILE_H * 0.46 * this.gridScale;
-      this.hoverDiamond.lineStyle(1, 0x475569, 0.35);
+      const hw = TILE_W * 0.47 * this.gridScale;
+      const hh = TILE_H * 0.47 * this.gridScale;
+
+      if (frontier) {
+        this.hoverDiamond.fillStyle(0x10b981, 0.18);
+        this.hoverDiamond.lineStyle(2.2, 0x34d399, 0.95);
+      } else {
+        this.hoverDiamond.lineStyle(1, 0x475569, 0.35);
+      }
       this.hoverDiamond.beginPath();
       this.hoverDiamond.moveTo(pos.x, pos.y - hh);
       this.hoverDiamond.lineTo(pos.x + hw, pos.y);
       this.hoverDiamond.lineTo(pos.x, pos.y + hh);
       this.hoverDiamond.lineTo(pos.x - hw, pos.y);
       this.hoverDiamond.closePath();
+      if (frontier) {
+        this.hoverDiamond.fillPath();
+      }
       this.hoverDiamond.strokePath();
       return;
     }
@@ -724,7 +806,27 @@ export class PrintFarmScene extends Phaser.Scene {
   }
 
   private onTilePressed(row: number, col: number): void {
-    const result = useGameStore.getState().handleTileTap(row, col);
+    const store = useGameStore.getState();
+    if (
+      !store.buildMode &&
+      !store.movingMachineCoords &&
+      !store.draggingMaterial &&
+      !isTileUnlocked(row, col, store.unlockedTiles)
+    ) {
+      if (isFrontierTile(row, col, store.unlockedTiles, GRID_ROWS) && this.game?.canvas) {
+        const pos = this.isoToScreen(row, col);
+        const rect = this.game.canvas.getBoundingClientRect();
+        const cssX = (pos.x / this.scale.width) * rect.width;
+        const cssY = (pos.y / this.scale.height) * rect.height;
+        store.selectFrontierTile(row, col, cssX, cssY);
+      } else {
+        store.closeFrontierConfirm();
+        if (store.selectedMachineCoords) store.closeInspector();
+      }
+      return;
+    }
+
+    const result = store.handleTileTap(row, col);
     const cell = useGameStore.getState().grid[row][col];
 
     if (result.action === 'collected' && cell) {
@@ -752,17 +854,19 @@ export class PrintFarmScene extends Phaser.Scene {
     if (this.isDestroyed || !this.sys || !this.add) return;
     const state = useGameStore.getState();
 
-    // Handle Garage Expansion zoom-to-fit & celebratory flash!
-    if (this.lastUnlockedSize !== state.unlockedGridSize) {
-      const prevSize = this.lastUnlockedSize;
-      this.lastUnlockedSize = state.unlockedGridSize;
+    // Handle tile-by-tile frontier expansion: bounding-box auto-fit + unlock pop!
+    const tilesKey = state.unlockedTiles.join('|');
+    if (this.lastUnlockedTilesKey !== tilesKey) {
+      const addedKeys = state.unlockedTiles.filter((k) => !this.lastUnlockedSet.has(k));
+      this.lastUnlockedTilesKey = tilesKey;
+      this.lastUnlockedSet = new Set(state.unlockedTiles);
       this.computeLayout();
       this.drawBackdropAndSlab();
       this.layoutFloorGrid();
       this.applyFloorTileStates();
       this.machineVisuals.forEach((v) => this.positionMachineVisual(v, false));
-      if (state.unlockedGridSize > prevSize) {
-        this.animateExpansionBurst(prevSize, state.unlockedGridSize);
+      if (addedKeys.length > 0) {
+        this.animateNewlyUnlockedTiles(addedKeys);
       }
     }
 
@@ -775,7 +879,7 @@ export class PrintFarmScene extends Phaser.Scene {
       for (let c = 0; c < GRID_COLS; c++) {
         const hl = this.highlightTiles[r][c];
         const cell = state.grid[r][c];
-        const unlocked = isTileUnlocked(r, c, state.unlockedGridSize, GRID_ROWS);
+        const unlocked = isTileUnlocked(r, c, state.unlockedTiles);
         if (isDragBag) {
           const isValidRecycler = unlocked && cell?.type === 'recycler' && cell.job === null;
           hl.setVisible(isValidRecycler);
