@@ -7,20 +7,24 @@ import { InspectorDrawer } from './components/InspectorDrawer';
 import { OrderBoard } from './components/OrderBoard';
 import { RotateOverlay } from './components/RotateOverlay';
 import { StorageModal } from './components/StorageModal';
+import { TileUnlockPopover } from './components/TileUnlockPopover';
 import { TopHud } from './components/TopHud';
 import { useGameStore } from './store/gameStore';
 
 export function App() {
   const saveGame = useGameStore((s) => s.saveGame);
   const processContractCooldowns = useGameStore((s) => s.processContractCooldowns);
+  const resolveCompletedJobs = useGameStore((s) => s.resolveCompletedJobs);
   const cancelMoveMode = useGameStore((s) => s.cancelMoveMode);
   const setBuildMode = useGameStore((s) => s.setBuildMode);
   const setDraggingMaterial = useGameStore((s) => s.setDraggingMaterial);
   const closeStorageModal = useGameStore((s) => s.closeStorageModal);
   const closeBuildCatalog = useGameStore((s) => s.closeBuildCatalog);
+  const closeFrontierConfirm = useGameStore((s) => s.closeFrontierConfirm);
 
-  // Auto-save periodically, tick contract cooldowns, handle Escape
+  // Auto-save periodically, tick contract cooldowns & failure resolution, handle Escape
   useEffect(() => {
+    resolveCompletedJobs();
     processContractCooldowns();
 
     const saveId = window.setInterval(() => {
@@ -28,6 +32,7 @@ export function App() {
     }, AUTO_SAVE_INTERVAL_MS);
 
     const simId = window.setInterval(() => {
+      resolveCompletedJobs();
       processContractCooldowns();
     }, SIM_TICK_MS);
 
@@ -35,6 +40,7 @@ export function App() {
       if (document.visibilityState === 'hidden') {
         saveGame();
       } else {
+        resolveCompletedJobs();
         processContractCooldowns();
       }
     };
@@ -46,6 +52,7 @@ export function App() {
         setDraggingMaterial(null);
         closeStorageModal();
         closeBuildCatalog();
+        closeFrontierConfirm();
       }
     };
 
@@ -63,11 +70,13 @@ export function App() {
   }, [
     saveGame,
     processContractCooldowns,
+    resolveCompletedJobs,
     cancelMoveMode,
     setBuildMode,
     setDraggingMaterial,
     closeStorageModal,
     closeBuildCatalog,
+    closeFrontierConfirm,
   ]);
 
   return (
@@ -80,6 +89,7 @@ export function App() {
         <BottomBar />
         <BuildCatalogDrawer />
         <InspectorDrawer />
+        <TileUnlockPopover />
         <StorageModal />
       </section>
       <RotateOverlay />

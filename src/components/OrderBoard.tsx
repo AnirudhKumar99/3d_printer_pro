@@ -8,13 +8,11 @@ import {
 } from '../store/gameStore';
 import { CoinIcon, GemIcon, TrophyCubeIcon } from './Icons';
 
-function SkipIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+function SendIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
-      <path d="M3 12a9 9 0 0 1 15-6.7L21 8" />
-      <path d="M21 3v5h-5" />
-      <path d="M21 12a9 9 0 0 1-15 6.7L3 16" />
-      <path d="M3 21v-5h5" />
+      <path d="M22 2 11 13" />
+      <path d="M22 2 15 22 11 13 2 9 22 2Z" />
     </svg>
   );
 }
@@ -222,18 +220,32 @@ export function OrderBoard() {
             return (
               <div
                 key={contract.id}
-                className={`rounded-xl border p-2.5 flex flex-col gap-2 transition ${
+                className={`relative rounded-xl border p-2.5 flex flex-col gap-2 transition select-none ${
                   deliverable
-                    ? 'bg-emerald-950/35 border-emerald-500/60 shadow-[0_0_16px_rgba(16,185,129,0.12)]'
+                    ? 'bg-emerald-950/40 border-emerald-500/80 shadow-[0_0_18px_rgba(16,185,129,0.18)]'
                     : hasPetgItem
                       ? 'bg-purple-950/25 border-purple-500/45'
                       : 'bg-slate-800/85 border-slate-700/80'
                 }`}
               >
-                {/* Customer & Reward */}
-                <div className="flex items-start justify-between gap-2">
-                  <div className="min-w-0">
-                    <div className="text-[11px] font-extrabold text-slate-100 leading-tight">
+                {/* Top-Right Cancel Order Button */}
+                <button
+                  type="button"
+                  onClick={() => skipContract(idx)}
+                  className="absolute top-1.5 right-1.5 w-5 h-5 rounded-md bg-rose-950/75 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/45 hover:border-rose-300 flex items-center justify-center text-[10px] font-black leading-none transition active:scale-90 z-10"
+                  title="Cancel Order"
+                  aria-label="Cancel Order"
+                >
+                  ✕
+                </button>
+
+                {/* Fixed-Width Customer Name & Rewards */}
+                <div className="flex items-start justify-between gap-1.5 pr-6">
+                  <div className="min-w-0 flex-1">
+                    <div
+                      title={contract.customer}
+                      className="max-w-[116px] overflow-hidden text-ellipsis whitespace-nowrap text-[11px] font-extrabold text-slate-100 leading-tight"
+                    >
                       {contract.customer}
                     </div>
                     {hasPetgItem && (
@@ -242,7 +254,7 @@ export function OrderBoard() {
                       </span>
                     )}
                   </div>
-                  <div className="shrink-0 flex items-center gap-1.5 text-[10px] font-extrabold">
+                  <div className="shrink-0 flex items-center gap-1.5 text-[10px] font-extrabold whitespace-nowrap pt-0.5">
                     <span className="inline-flex items-center gap-0.5 text-amber-300">
                       <CoinIcon className="w-3 h-3" />+{contract.rewardCoins}
                     </span>
@@ -252,66 +264,58 @@ export function OrderBoard() {
                   </div>
                 </div>
 
-                {/* Required Items — Icon-First 3-Col Tile Grid */}
-                <div className="grid grid-cols-3 gap-1.5">
-                  {contract.items.map((req) => {
-                    const cfg = PRINT_ORDER_MAP[req.orderId];
-                    const have = finishedInventory[req.orderId] ?? 0;
-                    const met = have >= req.qty;
-                    return (
-                      <div
-                        key={req.orderId}
-                        title={`${cfg.name} — ${have} / ${req.qty}`}
-                        aria-label={`${cfg.name}: ${have} of ${req.qty}`}
-                        className={`group relative aspect-square rounded-xl border flex items-center justify-center p-1 transition overflow-hidden ${
-                          met
-                            ? 'bg-emerald-950/55 border-emerald-500/75 shadow-[inset_0_0_12px_rgba(16,185,129,0.16)]'
-                            : 'bg-slate-900/80 border-slate-700/80 hover:border-slate-500/90'
-                        }`}
-                      >
-                        <ItemIcon itemId={req.orderId} />
-                        <span
-                          className={`absolute bottom-1 right-1 px-1 py-0.5 rounded-md text-[9px] leading-none font-extrabold tabular-nums border z-20 ${
+                {/* Required Items (3-col icon tiles) + Dedicated Send Button */}
+                <div className="flex items-stretch gap-1.5">
+                  <div className="flex-1 min-w-0 grid grid-cols-3 gap-1.5">
+                    {contract.items.map((req) => {
+                      const cfg = PRINT_ORDER_MAP[req.orderId];
+                      const have = finishedInventory[req.orderId] ?? 0;
+                      const met = have >= req.qty;
+                      return (
+                        <div
+                          key={req.orderId}
+                          title={`${cfg.name} — ${have} / ${req.qty}`}
+                          aria-label={`${cfg.name}: ${have} of ${req.qty}`}
+                          className={`group relative aspect-square rounded-xl border flex items-center justify-center p-1 transition overflow-hidden ${
                             met
-                              ? 'bg-emerald-500/95 text-slate-950 border-emerald-300/80'
-                              : 'bg-slate-950/90 text-slate-200 border-slate-700/90'
+                              ? 'bg-emerald-950/55 border-emerald-500/75 shadow-[inset_0_0_12px_rgba(16,185,129,0.16)]'
+                              : 'bg-slate-900/80 border-slate-700/80 hover:border-slate-500/90'
                           }`}
                         >
-                          {Math.min(have, req.qty)}/{req.qty}
-                        </span>
-                        {/* Hover name popup directly on the card image */}
-                        <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute inset-0 rounded-[11px] bg-slate-950/88 backdrop-blur-[2px] flex items-center justify-center p-1 pb-4 text-center z-10">
-                          <span className="text-[9px] font-extrabold leading-tight text-white">
-                            {cfg.name}
+                          <ItemIcon itemId={req.orderId} />
+                          <span
+                            className={`absolute bottom-1 right-1 px-1 py-0.5 rounded-md text-[9px] leading-none font-extrabold tabular-nums border z-20 ${
+                              met
+                                ? 'bg-emerald-500/95 text-slate-950 border-emerald-300/80'
+                                : 'bg-slate-950/90 text-slate-200 border-slate-700/90'
+                            }`}
+                          >
+                            {Math.min(have, req.qty)}/{req.qty}
                           </span>
+                          {/* Hover name popup directly on the card image */}
+                          <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute inset-0 rounded-[11px] bg-slate-950/88 backdrop-blur-[2px] flex items-center justify-center p-1 pb-4 text-center z-10">
+                            <span className="text-[9px] font-extrabold leading-tight text-white">
+                              {cfg.name}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
 
-                {/* Actions: Deliver + Skip */}
-                <div className="flex items-center gap-1.5">
                   <button
                     type="button"
                     disabled={!deliverable}
                     onClick={() => deliverContract(idx)}
-                    className={`flex-1 py-1.5 rounded-lg text-[11px] font-extrabold transition active:scale-[0.97] ${
+                    title={deliverable ? 'Deliver Order' : 'Order in progress'}
+                    aria-label={deliverable ? 'Deliver Order' : 'Order in progress'}
+                    className={`w-8 sm:w-9 shrink-0 rounded-xl border flex items-center justify-center transition ${
                       deliverable
-                        ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 shadow-md shadow-emerald-500/20'
-                        : 'bg-slate-900/80 text-slate-500 border border-slate-700/70 cursor-not-allowed'
+                        ? 'cursor-pointer bg-emerald-500 hover:bg-emerald-400 text-white border-emerald-300/85 shadow-md shadow-emerald-500/25 active:scale-95'
+                        : 'cursor-not-allowed bg-slate-900/75 text-slate-600 border-slate-700/60 opacity-75'
                     }`}
                   >
-                    {deliverable ? 'Deliver Order' : 'In Progress'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => skipContract(idx)}
-                    className="shrink-0 w-7 h-7 rounded-lg bg-slate-900/80 hover:bg-rose-950/70 text-slate-400 hover:text-rose-300 border border-slate-700/70 hover:border-rose-500/50 flex items-center justify-center transition active:scale-95"
-                    title="Skip contract (15s cooldown)"
-                    aria-label="Skip contract"
-                  >
-                    <SkipIcon className="w-3.5 h-3.5" />
+                    <SendIcon className="w-4 h-4" />
                   </button>
                 </div>
               </div>

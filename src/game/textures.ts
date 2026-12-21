@@ -20,6 +20,9 @@ export const TEXTURE_KEYS = {
   phoneStand: 'icon_phone_stand',
   carMount: 'icon_car_mount',
   droneFrame: 'icon_drone_frame',
+  clutterBoxes: 'clutter_boxes',
+  clutterPallet: 'clutter_pallet',
+  clutterBarrel: 'clutter_barrel',
   spark: 'fx_spark',
 } as const;
 
@@ -435,7 +438,59 @@ export function generateProceduralTextures(scene: Phaser.Scene): void {
     g.fillCircle(32 * TEX_SCALE, 32 * TEX_SCALE, 2.6 * TEX_SCALE);
   });
 
-  // 14. Low-poly diamond spark particle (16x16)
+  // 14. Garage Clutter 1: Stacked Cardboard Boxes (128x96, ground center at 64,66)
+  bakeTexture(scene, TEXTURE_KEYS.clutterBoxes, 128, 96, (g) => {
+    fillPoly(g, [[64, 48], [98, 65], [64, 82], [30, 65]], 0x020617, 0.25);
+    // Larger rear-left crate
+    fillPoly(g, [[34, 44], [58, 56], [58, 72], [34, 60]], 0xb45309);
+    fillPoly(g, [[58, 56], [82, 44], [82, 60], [58, 72]], 0x92400e);
+    fillPoly(g, [[58, 32], [82, 44], [58, 56], [34, 44]], 0xd97706);
+    drawLine(g, 46, 38, 70, 50, 0xfde68a, 2.2, 0.85);
+    // Top stacked smaller box
+    fillPoly(g, [[42, 26], [58, 34], [58, 45], [42, 37]], 0xd97706);
+    fillPoly(g, [[58, 34], [74, 26], [74, 37], [58, 45]], 0xb45309);
+    fillPoly(g, [[58, 18], [74, 26], [58, 34], [42, 26]], 0xf59e0b);
+    drawLine(g, 50, 22, 66, 30, 0xfef3c7, 1.8, 0.9);
+    // Small front-right box
+    fillPoly(g, [[68, 54], [82, 61], [82, 71], [68, 64]], 0xd97706);
+    fillPoly(g, [[82, 61], [96, 54], [96, 64], [82, 71]], 0x78350f);
+    fillPoly(g, [[82, 47], [96, 54], [82, 61], [68, 54]], 0xfbbf24);
+  });
+
+  // 15. Garage Clutter 2: Wooden Pallet + Storage Tote (128x96, ground center at 64,66)
+  bakeTexture(scene, TEXTURE_KEYS.clutterPallet, 128, 96, (g) => {
+    fillPoly(g, [[64, 49], [100, 67], [64, 85], [28, 67]], 0x020617, 0.25);
+    // Wooden pallet deck
+    fillPoly(g, [[30, 60], [64, 77], [64, 82], [30, 65]], 0x78350f);
+    fillPoly(g, [[64, 77], [98, 60], [98, 65], [64, 82]], 0x451a03);
+    fillPoly(g, [[64, 43], [98, 60], [64, 77], [30, 60]], 0x92400e);
+    drawLine(g, 40, 55, 74, 38, 0xb45309, 2.0, 0.85);
+    drawLine(g, 52, 61, 86, 44, 0xb45309, 2.0, 0.85);
+    // Heavy plastic tote on top
+    fillPoly(g, [[38, 38], [64, 51], [64, 68], [38, 55]], 0x334155);
+    fillPoly(g, [[64, 51], [90, 38], [90, 55], [64, 68]], 0x1e293b);
+    fillPoly(g, [[64, 24], [90, 38], [64, 51], [38, 38]], 0x475569);
+    // Snap lid accent
+    fillPoly(g, [[64, 22], [92, 36], [64, 50], [36, 36]], 0x38bdf8, 0.85);
+    fillPoly(g, [[64, 26], [84, 36], [64, 46], [44, 36]], 0x1e293b);
+  });
+
+  // 16. Garage Clutter 3: Resin Drum + Crate (128x96, ground center at 64,66)
+  bakeTexture(scene, TEXTURE_KEYS.clutterBarrel, 128, 96, (g) => {
+    fillPoly(g, [[64, 48], [96, 64], [64, 80], [32, 64]], 0x020617, 0.25);
+    // Hex-ish low-poly drum (left)
+    fillPoly(g, [[38, 35], [52, 42], [52, 68], [38, 61]], 0x0284c7);
+    fillPoly(g, [[52, 42], [66, 35], [66, 61], [52, 68]], 0x0369a1);
+    fillPoly(g, [[52, 26], [66, 35], [52, 42], [38, 35]], 0x38bdf8);
+    drawLine(g, 38, 48, 52, 55, 0x0f172a, 1.8, 0.65);
+    drawLine(g, 52, 55, 66, 48, 0x0f172a, 1.8, 0.65);
+    // Adjacent small crate (right-front)
+    fillPoly(g, [[64, 50], [79, 57], [79, 71], [64, 64]], 0xb45309);
+    fillPoly(g, [[79, 57], [92, 50], [92, 64], [79, 71]], 0x78350f);
+    fillPoly(g, [[78, 43], [92, 50], [79, 57], [64, 50]], 0xf59e0b);
+  });
+
+  // 17. Low-poly diamond spark particle (16x16)
   bakeTexture(scene, TEXTURE_KEYS.spark, 16, 16, (g) => {
     fillPoly(g, [[8, 1], [15, 8], [8, 15], [1, 8]], 0xffffff, 1);
   });

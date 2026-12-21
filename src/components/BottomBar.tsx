@@ -2,12 +2,14 @@ import { useEffect, useState, type PointerEvent as ReactPointerEvent } from 'rea
 import {
   MACHINES,
   MATERIAL_META,
+  formatCycleSeconds,
+  formatFailPercent,
   getRecyclerCycleMsForTech,
-  getRecyclerYieldForTech,
+  getRecyclerFailRate,
   type FilamentMaterial,
 } from '../config/gameConfig';
 import { resolveClientToGrid } from '../game/gridBridge';
-import { formatDurationCompact, useGameStore } from '../store/gameStore';
+import { useGameStore } from '../store/gameStore';
 import { PetgBagIcon, PlaBagIcon } from './Icons';
 
 interface DragPos {
@@ -44,10 +46,10 @@ export function BottomBar() {
   const [dragPos, setDragPos] = useState<DragPos | null>(null);
 
   const movingEntity = movingCoords ? grid[movingCoords.row]?.[movingCoords.col] : null;
-  const plaYield = getRecyclerYieldForTech(recyclerTechLevel, 'pla');
-  const petgYield = getRecyclerYieldForTech(recyclerTechLevel, 'petg');
   const plaCycleMs = getRecyclerCycleMsForTech(recyclerTechLevel, 'pla');
   const petgCycleMs = getRecyclerCycleMsForTech(recyclerTechLevel, 'petg');
+  const plaFailRate = getRecyclerFailRate(recyclerTechLevel, 'pla');
+  const petgFailRate = getRecyclerFailRate(recyclerTechLevel, 'petg');
   const canAffordPetg = coins >= MATERIAL_META.petg.rawCost;
 
   // Township-style drag-and-sweep global pointer tracking (with debounced cost warnings)
@@ -174,14 +176,17 @@ export function BottomBar() {
                     ? 'bg-cyan-500/30 border-cyan-300 ring-2 ring-cyan-400/50 scale-95'
                     : 'bg-slate-800/95 hover:bg-slate-700/90 border-cyan-500/45'
                 }`}
-                title={`Drag across idle Recyclers to load PLA (${formatDurationCompact(plaCycleMs)} · +${plaYield} ${plaYield === 1 ? 'Spool' : 'Spools'} · Free)`}
+                title={`Drag across idle Recyclers to load PLA (${formatCycleSeconds(plaCycleMs)} · 1 Spool · Free · ${formatFailPercent(plaFailRate)} fail)`}
               >
                 <PlaBagIcon className="w-7 h-7 shrink-0 pointer-events-none" />
                 <div className="leading-tight pointer-events-none whitespace-nowrap">
                   <div className="text-[11px] font-extrabold text-cyan-200">PLA Bag</div>
                   <div className="text-[10px] font-bold text-slate-400">
-                    {formatDurationCompact(plaCycleMs)} · +{plaYield} ·{' '}
-                    <span className="text-emerald-400">Free</span>
+                    {formatCycleSeconds(plaCycleMs)} ·{' '}
+                    <span className="text-emerald-400">Free</span> ·{' '}
+                    <span className={plaFailRate === 0 ? 'text-emerald-400' : 'text-amber-300'}>
+                      {formatFailPercent(plaFailRate)} fail
+                    </span>
                   </div>
                 </div>
               </button>
@@ -197,7 +202,7 @@ export function BottomBar() {
                         ? 'bg-slate-800/95 hover:bg-slate-700/90 border-purple-500/50'
                         : 'bg-slate-800/45 border-slate-700/60 opacity-65'
                   }`}
-                  title={`Drag across idle Recyclers to load PETG (${formatDurationCompact(petgCycleMs)} · +${petgYield} ${petgYield === 1 ? 'Spool' : 'Spools'} · ${MATERIAL_META.petg.rawCost}c)`}
+                  title={`Drag across idle Recyclers to load PETG (${formatCycleSeconds(petgCycleMs)} · 1 Spool · ${MATERIAL_META.petg.rawCost}c · ${formatFailPercent(petgFailRate)} fail)`}
                 >
                   <PetgBagIcon className="w-7 h-7 shrink-0 pointer-events-none" />
                   <div className="leading-tight pointer-events-none whitespace-nowrap">
@@ -209,9 +214,13 @@ export function BottomBar() {
                       PETG Bag
                     </div>
                     <div className="text-[10px] font-bold text-slate-400">
-                      {formatDurationCompact(petgCycleMs)} · +{petgYield} ·{' '}
+                      {formatCycleSeconds(petgCycleMs)} ·{' '}
                       <span className={canAffordPetg ? 'text-amber-300' : 'text-rose-400'}>
                         {MATERIAL_META.petg.rawCost}c
+                      </span>{' '}
+                      ·{' '}
+                      <span className={petgFailRate === 0 ? 'text-emerald-400' : 'text-amber-300'}>
+                        {formatFailPercent(petgFailRate)} fail
                       </span>
                     </div>
                   </div>
