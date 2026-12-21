@@ -102,7 +102,7 @@ export interface StorageUpgradeInfo {
   costGems: number;
 }
 
-export const SAVE_VERSION = 4;
+export const SAVE_VERSION = 5;
 
 export const FACILITIES: FacilityConfig[] = [
   {
@@ -631,6 +631,37 @@ export function getNextStorageTier(currentTier: number): StorageUpgradeInfo | nu
     costCoins: next.costCoins,
     costGems: next.costGems,
   };
+}
+
+/**
+ * Progressive XP & Player Level system.
+ * Lv.1 -> Lv.2 = 50 XP, scaling by 1.45x per level.
+ */
+export const XP_REWARDS = {
+  spoolCollect: 1,
+  printCollect: 3,
+  tileUnlock: 10,
+  contractBase: 15,
+  contractPerItem: 10,
+} as const;
+
+export const LEVEL_MILESTONES: Record<number, string> = {
+  5: 'CAD Workstation (Coming Soon)',
+};
+
+export function getXpForNextLevel(level: number): number {
+  const safe = Math.max(1, Math.floor(level));
+  return Math.round(50 * Math.pow(1.45, safe - 1));
+}
+
+export function getContractXpReward(items: ContractRequirement[]): number {
+  const totalItems = items.reduce((sum, req) => sum + Math.max(0, req.qty), 0);
+  return XP_REWARDS.contractBase + totalItems * XP_REWARDS.contractPerItem;
+}
+
+/** Deterministic sparse clutter hash (~35% of locked tiles get props; ~65% stay clean dark floor) */
+export function tileHasClutter(row: number, col: number): boolean {
+  return (row * 31 + col * 17) % 100 < 35;
 }
 
 export function getFacilityConfig(tier: number): FacilityConfig {

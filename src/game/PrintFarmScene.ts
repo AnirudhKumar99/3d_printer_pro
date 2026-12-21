@@ -11,6 +11,7 @@ import {
   isFrontierTile,
   isTileUnlocked,
   parseTileKey,
+  tileHasClutter,
   type FilamentMaterial,
   type MachineType,
   type OrderId,
@@ -478,12 +479,15 @@ export class PrintFarmScene extends Phaser.Scene {
           tile.setAlpha(1);
           clutter.setVisible(false);
         } else if (isFrontierTile(r, c, unlockedTiles, GRID_ROWS)) {
-          // Orthogonal frontier tile: slightly brighter + crisp subtle outline + tiny '+' cue (no price clutter)
+          // Orthogonal frontier tile: slightly brighter + crisp subtle outline + tiny '+' cue (sparse clutter)
+          const hasClutter = tileHasClutter(r, c);
           tile.setTint(0x64748b);
           tile.setAlpha(0.76);
-          clutter.setVisible(true);
-          clutter.setTint(0xe2e8f0);
-          clutter.setAlpha(0.95);
+          clutter.setVisible(hasClutter);
+          if (hasClutter) {
+            clutter.setTint(0xe2e8f0);
+            clutter.setAlpha(0.95);
+          }
 
           const pos = this.isoToScreen(r, c);
           this.frontierGraphics.lineStyle(1.4, 0x34d399, 0.48);
@@ -506,12 +510,15 @@ export class PrintFarmScene extends Phaser.Scene {
           this.frontierGraphics.lineTo(pos.x, plusY + plusR);
           this.frontierGraphics.strokePath();
         } else {
-          // Deeper locked concrete garage tile with dimmed clutter prop
+          // Deeper locked concrete garage tile (sparse clutter ~35%, plain dark floor ~65%)
+          const hasClutter = tileHasClutter(r, c);
           tile.setTint(0x475569);
           tile.setAlpha(0.5);
-          clutter.setVisible(true);
-          clutter.setTint(0x94a3b8);
-          clutter.setAlpha(0.72);
+          clutter.setVisible(hasClutter);
+          if (hasClutter) {
+            clutter.setTint(0x94a3b8);
+            clutter.setAlpha(0.72);
+          }
         }
       }
     }

@@ -6,6 +6,7 @@ import {
   getRecyclerTechConfig,
   getReliabilityBoostPercent,
   getUsedStorage,
+  getXpForNextLevel,
 } from '../config/gameConfig';
 import { useGameStore } from '../store/gameStore';
 import { CoinIcon, GemIcon } from './Icons';
@@ -41,6 +42,10 @@ function FullscreenIcon({ active, className = 'w-3.5 h-3.5' }: { active: boolean
 export function TopHud() {
   const coins = useGameStore((s) => s.coins);
   const gems = useGameStore((s) => s.gems);
+  const level = useGameStore((s) => s.level);
+  const xp = useGameStore((s) => s.xp);
+  const recentLevelUp = useGameStore((s) => s.recentLevelUp);
+  const dismissLevelUp = useGameStore((s) => s.dismissLevelUp);
   const filament = useGameStore((s) => s.filament);
   const finishedInventory = useGameStore((s) => s.finishedInventory);
   const maxStorage = useGameStore((s) => s.maxStorage);
@@ -69,6 +74,15 @@ export function TopHud() {
     document.addEventListener('fullscreenchange', onFsChange);
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
+
+  useEffect(() => {
+    if (!recentLevelUp) return;
+    const t = window.setTimeout(() => dismissLevelUp(), 3500);
+    return () => window.clearTimeout(t);
+  }, [recentLevelUp, dismissLevelUp]);
+
+  const xpNeeded = getXpForNextLevel(level);
+  const xpPct = Math.max(0, Math.min(100, Math.round((xp / xpNeeded) * 100)));
 
   const usedStorage = getUsedStorage(filament, finishedInventory);
   const isFull = usedStorage >= maxStorage;
@@ -114,10 +128,30 @@ export function TopHud() {
   };
 
   return (
-    <header className="hud-top pointer-events-none absolute top-0 inset-x-0 z-20 safe-top flex items-center justify-between gap-1.5 flex-wrap">
-      {/* Ultra-clean Resource Pills */}
-      <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap">
-        <div className="hud-pill flex items-center gap-1 bg-slate-900/88 backdrop-blur-md border border-slate-700/80 rounded-full px-2.5 py-1 shadow-lg">
+    <>
+      <header className="hud-top pointer-events-none absolute top-0 inset-x-0 z-20 safe-top flex items-center justify-between gap-1.5 flex-wrap">
+        {/* Ultra-clean Resource Pills */}
+        <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap">
+          {/* Player Level & XP Pill */}
+          <div
+            className="hud-pill flex flex-col justify-center bg-slate-900/90 backdrop-blur-md border border-indigo-400/50 rounded-full px-2.5 py-0.5 shadow-lg whitespace-nowrap min-w-[54px]"
+            title={`${xp} / ${xpNeeded} XP (${xpPct}%)`}
+            aria-label={`Player Level ${level}: ${xp} of ${xpNeeded} XP`}
+          >
+            <div className="flex items-center justify-center gap-1 leading-none">
+              <span className="text-[11px] font-extrabold tabular-nums text-indigo-200">
+                Lv. {level}
+              </span>
+            </div>
+            <div className="w-full h-1 rounded-full bg-slate-800 overflow-hidden mt-0.5">
+              <div
+                className="h-full bg-gradient-to-r from-indigo-400 to-emerald-400 transition-[width] duration-300"
+                style={{ width: `${xpPct}%` }}
+              />
+            </div>
+          </div>
+
+          <div className="hud-pill flex items-center gap-1 bg-slate-900/88 backdrop-blur-md border border-slate-700/80 rounded-full px-2.5 py-1 shadow-lg">
           <CoinIcon className="w-4 h-4 shrink-0" />
           <span className="text-xs font-extrabold tabular-nums text-amber-300">{coins}</span>
         </div>
@@ -223,5 +257,30 @@ export function TopHud() {
         </button>
       </div>
     </header>
+
+      {/* Non-blocking Level-Up Celebration Toast */}
+      {recentLevelUp && (
+        <div className="pointer-events-none fixed top-12 inset-x-0 z-40 flex justify-center px-4 animate-fade-in">
+          <div
+            role="status"
+            aria-live="polite"
+            className="pointer-events-auto flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-indigo-950/95 via-slate-900/95 to-emerald-950/95 border border-emerald-400/70 shadow-[0_10px_30px_rgba(16,185,129,0.28)] backdrop-blur-md text-xs font-extrabold whitespace-nowrap"
+          >
+            <span className="text-amber-300">★ Level {recentLevelUp.level} Reached!</span>
+            <span className="text-amber-200 tabular-nums">+{recentLevelUp.bonusCoins}c</span>
+            <span className="text-slate-500">·</span>
+            <span className="inline-flex items-center gap-0.5 text-cyan-300 tabular-nums">
+              +{recentLevelUp.bonusGems} Gems
+            </span>
+            {recentLevelUp.milestone && (
+              <>
+                <span className="text-slate-500">·</span>
+                <span className="text-emerald-300">{recentLevelUp.milestone}</span>
+              </>
+            )}
+          </div>
+        </div>
+      )}
+    </>
   );
 }

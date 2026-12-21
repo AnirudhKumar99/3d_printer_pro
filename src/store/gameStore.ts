@@ -8,6 +8,7 @@ import {
   GUARANTEED_SAFE_EXTRUSIONS,
   GUARANTEED_SAFE_PRINTS,
   LEGACY_V1_GRID_SIZE,
+  LEVEL_MILESTONES,
   MACHINES,
   MATERIAL_META,
   MAX_MACHINE_LEVEL,
@@ -19,12 +20,14 @@ import {
   STARTING_STATE,
   STORAGE_KEY,
   STORAGE_TIERS,
+  XP_REWARDS,
   buildCenteredSquareTiles,
   clampMachineLevel,
   clampRecyclerTechLevel,
   clampStorageTier,
   createEmptyFilament,
   createEmptyInventory,
+  getContractXpReward,
   getFilamentSellQuote,
   getMaxStorageForTier,
   getNextPrinterUpgradeCost,
@@ -36,9 +39,11 @@ import {
   getRecyclerCycleMsForTech,
   getRecyclerFailRate,
   getUsedStorage,
+  getXpForNextLevel,
   isFrontierTile,
   isTileUnlocked,
   parseTileKey,
+  tileHasClutter,
   tileKey,
   type ContractRequirement,
   type FilamentMaterial,
@@ -108,6 +113,8 @@ export interface PersistedGameState {
   saveVersion: number;
   facilityTier: number;
   unlockedTiles: string[];
+  level: number;
+  xp: number;
   coins: number;
   gems: number;
   filament: FilamentStock;
@@ -122,6 +129,24 @@ export interface PersistedGameState {
   grid: GridCell[][];
   nextMachineNum: number;
   savedAt: number;
+}
+
+export type TileUnlockReward =
+  | { kind: 'coins'; coins: number }
+  | { kind: 'spool'; material: FilamentMaterial }
+  | { kind: 'none' };
+
+export interface TileUnlockResult {
+  success: boolean;
+  reward?: TileUnlockReward;
+}
+
+export interface LevelUpNotification {
+  level: number;
+  bonusCoins: number;
+  bonusGems: number;
+  milestone?: string;
+  timestamp: number;
 }
 
 export interface CollectResult {
@@ -157,7 +182,9 @@ export interface GameActions {
   selectFrontierTile: (row: number, col: number, screenX: number, screenY: number) => void;
   closeFrontierConfirm: () => void;
   /** Unlock an adjacent orthogonal frontier tile in the 9x9 Home Garage */
-  unlockTile: (row: number, col: number) => { success: boolean };
+  unlockTile: (row: number, col: number) => TileUnlockResult;
+  addXp: (amount: number) => void;
+  dismissLevelUp: () => void;
   upgradeMachine: (row: number, col: number) => boolean;
   sellFilament: (material?: FilamentMaterial, amount?: number) => boolean;
   /** Quick-sell 1 finished print for lower Coins than Customer Orders */
@@ -191,6 +218,9 @@ export interface GameState {
   saveVersion: number;
   facilityTier: number;
   unlockedTiles: string[];
+  level: number;
+  xp: number;
+  recentLevelUp: LevelUpNotification | null;
   coins: number;
   gems: number;
   filament: FilamentStock;
@@ -301,6 +331,9 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
     saveVersion: SAVE_VERSION,
     facilityTier: STARTING_STATE.facilityTier,
     unlockedTiles: [...STARTING_STATE.unlockedTiles],
+    level: 1,
+    xp: 0,
+    recentLevelUp: null,
     coins: STARTING_STATE.coins,
     gems: STARTING_STATE.gems,
     filament: { ...STARTING_STATE.filament },
@@ -652,6 +685,15 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       saveVersion: SAVE_VERSION,
       facilityTier,
       unlockedTiles,
+      level:
+        typeof parsed.level === 'number' && Number.isFinite(parsed.level)
+          ? Math.max(1, Math.floor(parsed.level))
+          : 1,
+      xp:
+        typeof parsed.xp === 'number' && Number.isFinite(parsed.xp)
+          ? Math.max(0, Math.floor(parsed.xp))
+          : 0,
+      recentLevelUp: null,
       coins: Math.max(0, Math.floor(parsed.coins)),
       gems: Math.max(0, Math.floor(parsed.gems)),
       filament: migratedFilament,
@@ -696,6 +738,8 @@ function writePersistedState(state: GameState): number {
       saveVersion: SAVE_VERSION,
       facilityTier: state.facilityTier,
       unlockedTiles: state.unlockedTiles,
+      level: state.level,
+      xp: state.xp,
       coins: state.coins,
       gems: state.gems,
       filament: state.filament,
@@ -716,6 +760,46 @@ function writePersistedState(state: GameState): number {
     // Ignore storage quota or private-mode errors
   }
   return savedAt;
+}
+
+/** Pure XP rollover calculation awarding +50*newLevel Coins and +2 Gems per level gained */
+function applyXpGain(
+  currentLevel: number,
+  currentXp: number,
+  gain: number,
+): {
+  nextLevel: number;
+  nextXp: number;
+  bonusCoins: number;
+  bonusGems: number;
+  levelUp: LevelUpNotification | null;
+} {
+  let nextLevel = Math.max(1, Math.floor(currentLevel));
+  let nextXp = Math.max(0, Math.floor(currentXp)) + Math.max(0, Math.floor(gain));
+  let bonusCoins = 0;
+  let bonusGems = 0;
+  let levelsGained = 0;
+
+  while (nextXp >= getXpForNextLevel(nextLevel)) {
+    nextXp -= getXpForNextLevel(nextLevel);
+    nextLevel += 1;
+    levelsGained += 1;
+    bonusCoins += 50 * nextLevel;
+    bonusGems += 2;
+  }
+
+  const levelUp: LevelUpNotification | null =
+    levelsGained > 0
+      ? {
+          level: nextLevel,
+          bonusCoins,
+          bonusGems,
+          milestone: LEVEL_MILESTONES[nextLevel],
+          timestamp: Date.now(),
+        }
+      : null;
+
+  return { nextLevel, nextXp, bonusCoins, bonusGems, levelUp };
 }
 
 /** Direct timestamp readiness check — never relies on a cached status flag */
@@ -968,8 +1052,10 @@ export const useGameStore = create<GameStore>((set, get) => {
         nextInventory[req.orderId] = Math.max(0, nextInventory[req.orderId] - req.qty);
       }
 
-      const nextCoins = state.coins + contract.rewardCoins;
-      const nextGems = state.gems + contract.rewardGems;
+      const xpRes = applyXpGain(state.level, state.xp, getContractXpReward(contract.items));
+      const nextCoins = state.coins + contract.rewardCoins + xpRes.bonusCoins;
+      const nextGems = state.gems + contract.rewardGems + xpRes.bonusGems;
+      const nextRecentLevelUp = xpRes.levelUp ?? state.recentLevelUp;
       const exclude = getOtherActiveTemplateIds(state.activeContracts, slotIndex);
       exclude.add(contract.templateId);
       const nextContracts = state.activeContracts.map((s, idx) =>
@@ -983,6 +1069,9 @@ export const useGameStore = create<GameStore>((set, get) => {
 
       const updated: GameState = {
         ...state,
+        level: xpRes.nextLevel,
+        xp: xpRes.nextXp,
+        recentLevelUp: nextRecentLevelUp,
         coins: nextCoins,
         gems: nextGems,
         finishedInventory: nextInventory,
@@ -990,6 +1079,9 @@ export const useGameStore = create<GameStore>((set, get) => {
       };
       const savedAt = writePersistedState(updated);
       set({
+        level: xpRes.nextLevel,
+        xp: xpRes.nextXp,
+        recentLevelUp: nextRecentLevelUp,
         coins: nextCoins,
         gems: nextGems,
         finishedInventory: nextInventory,
@@ -1165,34 +1257,123 @@ export const useGameStore = create<GameStore>((set, get) => {
         return { success: false };
       }
 
-      const nextCoins = state.coins - cost.coins;
-      const nextGems = state.gems - cost.gems;
+      const hadClutter = tileHasClutter(row, col);
+      let nextCoins = state.coins - cost.coins;
+      let nextGems = state.gems - cost.gems;
+      let nextFilament = state.filament;
+      let storagePulseAt = state.storagePulseAt;
+      let feedbackText = 'Tile Cleared!';
+      let feedbackColor = '#34d399';
+      let reward: TileUnlockReward = { kind: 'none' };
+
+      // Roll surprise discovery (cluttered tiles grant slightly better odds)
+      const spoolChance = hadClutter ? 0.2 : 0.15;
+      const coinThreshold = hadClutter ? 0.65 : 0.55;
+      const roll = Math.random();
+
+      if (roll < spoolChance) {
+        const material: FilamentMaterial =
+          state.petgUnlocked && Math.random() < 0.25 ? 'petg' : 'pla';
+        const usedNow = getUsedStorage(state.filament, state.finishedInventory);
+        if (usedNow + 1 <= state.maxStorage) {
+          nextFilament = {
+            ...state.filament,
+            [material]: (state.filament[material] ?? 0) + 1,
+          };
+          reward = { kind: 'spool', material };
+          feedbackText = `+1 ${MATERIAL_META[material].label} Spool Found!`;
+          feedbackColor = MATERIAL_META[material].color;
+        } else {
+          // Barn full guard: auto-convert spool discovery into +15c so reward is never lost
+          nextCoins += 15;
+          storagePulseAt = Date.now();
+          reward = { kind: 'coins', coins: 15 };
+          feedbackText = '+15c Found! (Barn Full)';
+          feedbackColor = '#fbbf24';
+        }
+      } else if (roll < coinThreshold) {
+        const bonusCoins = hadClutter
+          ? 10 + Math.floor(Math.random() * 13)
+          : 8 + Math.floor(Math.random() * 13);
+        nextCoins += bonusCoins;
+        reward = { kind: 'coins', coins: bonusCoins };
+        feedbackText = `+${bonusCoins}c Found!`;
+        feedbackColor = '#fbbf24';
+      }
+
+      const xpRes = applyXpGain(state.level, state.xp, XP_REWARDS.tileUnlock);
+      nextCoins += xpRes.bonusCoins;
+      nextGems += xpRes.bonusGems;
+      const nextRecentLevelUp = xpRes.levelUp ?? state.recentLevelUp;
+
       const nextUnlocked = [...state.unlockedTiles, tileKey(row, col)];
       const pendingFeedback = queueFeedback(
         state.pendingFeedback,
         row,
         col,
-        'Tile Cleared!',
-        '#34d399',
+        feedbackText,
+        feedbackColor,
       );
       const updated: GameState = {
         ...state,
+        level: xpRes.nextLevel,
+        xp: xpRes.nextXp,
+        recentLevelUp: nextRecentLevelUp,
         coins: nextCoins,
         gems: nextGems,
+        filament: nextFilament,
         unlockedTiles: nextUnlocked,
         frontierConfirmTile: null,
+        storagePulseAt,
         pendingFeedback,
       };
       const savedAt = writePersistedState(updated);
       set({
+        level: xpRes.nextLevel,
+        xp: xpRes.nextXp,
+        recentLevelUp: nextRecentLevelUp,
         coins: nextCoins,
         gems: nextGems,
+        filament: nextFilament,
         unlockedTiles: nextUnlocked,
         frontierConfirmTile: null,
+        storagePulseAt,
         pendingFeedback,
         lastSavedAt: savedAt,
       });
-      return { success: true };
+      return { success: true, reward };
+    },
+
+    addXp: (amount) => {
+      if (amount <= 0) return;
+      const state = get();
+      const xpRes = applyXpGain(state.level, state.xp, amount);
+      const nextCoins = state.coins + xpRes.bonusCoins;
+      const nextGems = state.gems + xpRes.bonusGems;
+      const nextRecentLevelUp = xpRes.levelUp ?? state.recentLevelUp;
+      const updated: GameState = {
+        ...state,
+        level: xpRes.nextLevel,
+        xp: xpRes.nextXp,
+        recentLevelUp: nextRecentLevelUp,
+        coins: nextCoins,
+        gems: nextGems,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        level: xpRes.nextLevel,
+        xp: xpRes.nextXp,
+        recentLevelUp: nextRecentLevelUp,
+        coins: nextCoins,
+        gems: nextGems,
+        lastSavedAt: savedAt,
+      });
+    },
+
+    dismissLevelUp: () => {
+      if (get().recentLevelUp) {
+        set({ recentLevelUp: null });
+      }
     },
 
     upgradeMachine: (row, col) => {
@@ -1571,9 +1752,11 @@ export const useGameStore = create<GameStore>((set, get) => {
 
       const usedNow = getUsedStorage(state.filament, state.finishedInventory);
       let nextCoins = state.coins;
+      let nextGems = state.gems;
       let nextFilament = state.filament;
       let nextInventory = state.finishedInventory;
       let feedback: { text: string; color: string };
+      let earnedXp = 0;
 
       if (job.kind === 'recycle') {
         const material: FilamentMaterial = isFilamentMaterial(job.material) ? job.material : 'pla';
@@ -1600,6 +1783,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           ...state.filament,
           [material]: (state.filament[material] ?? 0) + spoolGain,
         };
+        earnedXp = XP_REWARDS.spoolCollect;
         feedback = {
           text: `+1 ${meta.label} Spool`,
           color: meta.color,
@@ -1626,6 +1810,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           ...state.finishedInventory,
           [orderId]: (state.finishedInventory[orderId] ?? 0) + 1,
         };
+        earnedXp = XP_REWARDS.printCollect;
         const tipCoins = job.tipCoins ?? 0;
         if (tipCoins > 0) {
           nextCoins += tipCoins;
@@ -1641,6 +1826,11 @@ export const useGameStore = create<GameStore>((set, get) => {
         }
       }
 
+      const xpRes = applyXpGain(state.level, state.xp, earnedXp);
+      nextCoins += xpRes.bonusCoins;
+      nextGems += xpRes.bonusGems;
+      const nextRecentLevelUp = xpRes.levelUp ?? state.recentLevelUp;
+
       const nextGrid = cloneGrid(state.grid);
       nextGrid[row][col] = { ...cell, job: null };
       const pendingFeedback = queueFeedback(
@@ -1652,7 +1842,11 @@ export const useGameStore = create<GameStore>((set, get) => {
       );
       const updated: GameState = {
         ...state,
+        level: xpRes.nextLevel,
+        xp: xpRes.nextXp,
+        recentLevelUp: nextRecentLevelUp,
         coins: nextCoins,
+        gems: nextGems,
         filament: nextFilament,
         finishedInventory: nextInventory,
         grid: nextGrid,
@@ -1660,7 +1854,11 @@ export const useGameStore = create<GameStore>((set, get) => {
       };
       const savedAt = writePersistedState(updated);
       set({
+        level: xpRes.nextLevel,
+        xp: xpRes.nextXp,
+        recentLevelUp: nextRecentLevelUp,
         coins: nextCoins,
+        gems: nextGems,
         filament: nextFilament,
         finishedInventory: nextInventory,
         grid: nextGrid,

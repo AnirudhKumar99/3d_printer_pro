@@ -82,7 +82,7 @@ export function BuildCatalogDrawer() {
             </div>
           ) : (
             <p className="text-[10px] text-emerald-200/85 leading-snug">
-              Tap any adjacent cluttered tile on the floor to clear space.
+              Tap any adjacent locked tile on the floor to clear space.
             </p>
           )}
         </div>
