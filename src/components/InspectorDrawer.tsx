@@ -49,6 +49,7 @@ export function InspectorDrawer() {
   const selectedCoords = useGameStore((s) => s.selectedMachineCoords);
   const grid = useGameStore((s) => s.grid);
   const coins = useGameStore((s) => s.coins);
+  const playerLevel = useGameStore((s) => s.level);
   const filament = useGameStore((s) => s.filament);
   const maxStorage = useGameStore((s) => s.maxStorage);
   const finishedInventory = useGameStore((s) => s.finishedInventory);
@@ -227,7 +228,8 @@ export function InspectorDrawer() {
             ? getReliabilityBoostPercent(curTechCfg.failMultiplier, nextTechCfg.failMultiplier)
             : 0;
           const techCost = getNextRecyclerTechCost(recyclerTechLevel);
-          const canAffordTech = techCost !== null && coins >= techCost;
+          const techLevelLocked = Boolean(nextTechCfg && playerLevel < nextTechCfg.minLevel);
+          const canAffordTech = techCost !== null && !techLevelLocked && coins >= techCost;
           const activeMat = machine.job?.material === 'petg' ? 'petg' : 'pla';
 
           return (
@@ -343,12 +345,12 @@ export function InspectorDrawer() {
                     </span>
                   )}
                 </p>
-                {!isTechMax && techCost !== null && (
+                {!isTechMax && techCost !== null && nextTechCfg && (
                   <button
                     type="button"
                     disabled={!canAffordTech}
                     onClick={() => upgradeRecyclerTech()}
-                    className={`w-full flex items-center justify-center gap-1 py-2 rounded-xl text-[11px] font-extrabold border transition active:scale-[0.98] ${
+                    className={`w-full flex items-center justify-center flex-wrap gap-1 py-2 rounded-xl text-[11px] font-extrabold border transition active:scale-[0.98] ${
                       canAffordTech
                         ? 'bg-teal-500 hover:bg-teal-400 text-slate-950 border-teal-300/80'
                         : 'bg-slate-900/80 text-slate-500 border-slate-700 cursor-not-allowed'
@@ -358,11 +360,19 @@ export function InspectorDrawer() {
                       Upgrade Tech
                       {failBoostPct > 0 ? ` (-${failBoostPct}% risk)` : ''}
                     </span>
-                    <span className={canAffordTech ? 'text-slate-950' : 'text-rose-400'}>
-                      ({techCost}
-                    </span>
-                    <CoinIcon className="w-3.5 h-3.5" />
-                    <span className={canAffordTech ? 'text-slate-950' : 'text-rose-400'}>)</span>
+                    {techLevelLocked ? (
+                      <span className="px-1.5 py-0.2 rounded bg-amber-950/80 text-amber-300 border border-amber-500/40 text-[10px]">
+                        Req. Lv. {nextTechCfg.minLevel}
+                      </span>
+                    ) : (
+                      <>
+                        <span className={canAffordTech ? 'text-slate-950' : 'text-rose-400'}>
+                          ({techCost}
+                        </span>
+                        <CoinIcon className="w-3.5 h-3.5" />
+                        <span className={canAffordTech ? 'text-slate-950' : 'text-rose-400'}>)</span>
+                      </>
+                    )}
                   </button>
                 )}
               </div>
@@ -625,28 +635,40 @@ export function InspectorDrawer() {
                   </span>
                 </div>
 
-                {!isMaxPrinterLevel && printerUpgradeCost !== null && (
-                  <button
-                    type="button"
-                    disabled={!canAffordPrinterUpgrade}
-                    onClick={() => upgradeMachine(machine.row, machine.col)}
-                    className={`w-full flex items-center justify-center gap-1 py-2 rounded-xl text-xs font-extrabold border transition active:scale-[0.98] ${
-                      canAffordPrinterUpgrade
-                        ? 'bg-orange-500 hover:bg-orange-400 text-slate-950 border-orange-300/80'
-                        : 'bg-slate-900/80 text-slate-500 border-slate-700 cursor-not-allowed'
-                    }`}
-                  >
-                    <span>
-                      Upgrade
-                      {failBoostPct > 0 ? ` (-${failBoostPct}% fail risk)` : ''}
-                    </span>
-                    <span className={canAffordPrinterUpgrade ? 'text-slate-950' : 'text-rose-400'}>
-                      ({printerUpgradeCost}
-                    </span>
-                    <CoinIcon className="w-3.5 h-3.5" />
-                    <span className={canAffordPrinterUpgrade ? 'text-slate-950' : 'text-rose-400'}>)</span>
-                  </button>
-                )}
+                {!isMaxPrinterLevel && printerUpgradeCost !== null && next && (() => {
+                  const printerLevelLocked = playerLevel < next.minLevel;
+                  const canClickUpgrade = canAffordPrinterUpgrade && !printerLevelLocked;
+                  return (
+                    <button
+                      type="button"
+                      disabled={!canClickUpgrade}
+                      onClick={() => upgradeMachine(machine.row, machine.col)}
+                      className={`w-full flex items-center justify-center flex-wrap gap-1 py-2 rounded-xl text-xs font-extrabold border transition active:scale-[0.98] ${
+                        canClickUpgrade
+                          ? 'bg-orange-500 hover:bg-orange-400 text-slate-950 border-orange-300/80'
+                          : 'bg-slate-900/80 text-slate-500 border-slate-700 cursor-not-allowed'
+                      }`}
+                    >
+                      <span>
+                        Upgrade
+                        {failBoostPct > 0 ? ` (-${failBoostPct}% fail risk)` : ''}
+                      </span>
+                      {printerLevelLocked ? (
+                        <span className="px-1.5 py-0.2 rounded bg-amber-950/80 text-amber-300 border border-amber-500/40 text-[10px]">
+                          Req. Lv. {next.minLevel}
+                        </span>
+                      ) : (
+                        <>
+                          <span className={canClickUpgrade ? 'text-slate-950' : 'text-rose-400'}>
+                            ({printerUpgradeCost}
+                          </span>
+                          <CoinIcon className="w-3.5 h-3.5" />
+                          <span className={canClickUpgrade ? 'text-slate-950' : 'text-rose-400'}>)</span>
+                        </>
+                      )}
+                    </button>
+                  );
+                })()}
               </div>
             </>
           );

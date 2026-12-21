@@ -15,6 +15,7 @@ import {
   MAX_RECYCLER_TECH_LEVEL,
   ORDER_IDS,
   PETG_UNLOCK_COST_GEMS,
+  PETG_UNLOCK_MIN_LEVEL,
   PRINT_ORDER_MAP,
   SAVE_VERSION,
   STARTING_STATE,
@@ -29,6 +30,7 @@ import {
   createEmptyInventory,
   getContractXpReward,
   getFilamentSellQuote,
+  getMaxPowerForLevel,
   getMaxStorageForTier,
   getNextPrinterUpgradeCost,
   getNextRecyclerTechCost,
@@ -36,8 +38,12 @@ import {
   getNextTileUnlockCost,
   getOrderStatsForLevel,
   getPrinterFailRate,
+  getPrinterLevelConfig,
   getRecyclerCycleMsForTech,
   getRecyclerFailRate,
+  getRecyclerTechConfig,
+  getRequiredLevelForPower,
+  getUsedPower,
   getUsedStorage,
   getXpForNextLevel,
   isFrontierTile,
@@ -888,8 +894,13 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     setBuildMode: (mode) => {
       set((state) => {
-        if (mode !== null && state.coins < MACHINES[mode].costCoins) {
-          return { buildMode: null };
+        if (mode !== null) {
+          const cfg = MACHINES[mode];
+          const usedPower = getUsedPower(state.grid);
+          const maxPower = getMaxPowerForLevel(state.level);
+          if (state.coins < cfg.costCoins || usedPower + cfg.powerDraw > maxPower) {
+            return { buildMode: null };
+          }
         }
         return {
           buildMode: state.buildMode === mode ? null : mode,
@@ -1181,6 +1192,8 @@ export const useGameStore = create<GameStore>((set, get) => {
     upgradeRecyclerTech: () => {
       const state = get();
       if (state.recyclerTechLevel >= MAX_RECYCLER_TECH_LEVEL) return false;
+      const nextCfg = getRecyclerTechConfig(state.recyclerTechLevel + 1);
+      if (state.level < nextCfg.minLevel) return false;
       const cost = getNextRecyclerTechCost(state.recyclerTechLevel);
       if (cost === null || state.coins < cost) return false;
 
@@ -1202,7 +1215,13 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     unlockPetg: () => {
       const state = get();
-      if (state.petgUnlocked || state.gems < PETG_UNLOCK_COST_GEMS) return false;
+      if (
+        state.petgUnlocked ||
+        state.level < PETG_UNLOCK_MIN_LEVEL ||
+        state.gems < PETG_UNLOCK_COST_GEMS
+      ) {
+        return false;
+      }
       const nextGems = state.gems - PETG_UNLOCK_COST_GEMS;
       const updated: GameState = {
         ...state,
@@ -1383,6 +1402,8 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (!cell || cell.type !== 'printer') return false;
       const curLevel = clampMachineLevel(cell.level);
       if (curLevel >= MAX_MACHINE_LEVEL) return false;
+      const nextCfg = getPrinterLevelConfig(curLevel + 1);
+      if (state.level < nextCfg.minLevel) return false;
 
       const cost = getNextPrinterUpgradeCost(curLevel);
       if (cost === null || state.coins < cost) return false;
@@ -1472,8 +1493,22 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (!isTileUnlocked(row, col, state.unlockedTiles)) return false;
       if (state.grid[row][col] !== null) return false;
       const cfg = MACHINES[mode];
+      const usedPower = getUsedPower(state.grid);
+      const maxPower = getMaxPowerForLevel(state.level);
       if (state.coins < cfg.costCoins) {
         set({ buildMode: null });
+        return false;
+      }
+      if (usedPower + cfg.powerDraw > maxPower) {
+        const reqLevel = getRequiredLevelForPower(usedPower + cfg.powerDraw);
+        const pendingFeedback = queueFeedback(
+          state.pendingFeedback,
+          row,
+          col,
+          `Needs Lv.${reqLevel} Power!`,
+          '#fbbf24',
+        );
+        set({ buildMode: null, pendingFeedback });
         return false;
       }
 

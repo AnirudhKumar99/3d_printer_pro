@@ -2,14 +2,25 @@ import { useEffect, useState } from 'react';
 import {
   MAX_RECYCLER_TECH_LEVEL,
   PETG_UNLOCK_COST_GEMS,
+  PETG_UNLOCK_MIN_LEVEL,
+  getMaxPowerForLevel,
   getNextRecyclerTechCost,
   getRecyclerTechConfig,
   getReliabilityBoostPercent,
+  getUsedPower,
   getUsedStorage,
   getXpForNextLevel,
 } from '../config/gameConfig';
 import { useGameStore } from '../store/gameStore';
 import { CoinIcon, GemIcon } from './Icons';
+
+function BoltIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M13 2 4 14h6l-1 8 11-13h-6l-1-7Z" />
+    </svg>
+  );
+}
 
 function StorageBoxIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
@@ -49,6 +60,7 @@ export function TopHud() {
   const filament = useGameStore((s) => s.filament);
   const finishedInventory = useGameStore((s) => s.finishedInventory);
   const maxStorage = useGameStore((s) => s.maxStorage);
+  const grid = useGameStore((s) => s.grid);
   const recyclerTechLevel = useGameStore((s) => s.recyclerTechLevel);
   const petgUnlocked = useGameStore((s) => s.petgUnlocked);
   const storagePulseAt = useGameStore((s) => s.storagePulseAt);
@@ -88,15 +100,22 @@ export function TopHud() {
   const isFull = usedStorage >= maxStorage;
   const isNearFull = !isFull && usedStorage >= maxStorage * 0.85;
 
+  const usedPower = getUsedPower(grid);
+  const maxPower = getMaxPowerForLevel(level);
+  const isPowerAtCap = usedPower >= maxPower;
+  const isPowerNearCap = !isPowerAtCap && (usedPower >= maxPower * 0.85 || maxPower - usedPower < 200);
+
   const isTechMax = recyclerTechLevel >= MAX_RECYCLER_TECH_LEVEL;
   const curTech = getRecyclerTechConfig(recyclerTechLevel);
   const nextTech = isTechMax ? null : getRecyclerTechConfig(recyclerTechLevel + 1);
+  const techLevelLocked = Boolean(nextTech && level < nextTech.minLevel);
   const techFailBoostPct = nextTech
     ? getReliabilityBoostPercent(curTech.failMultiplier, nextTech.failMultiplier)
     : 0;
   const techCost = getNextRecyclerTechCost(recyclerTechLevel);
-  const canUpgradeTech = techCost !== null && coins >= techCost;
-  const canUnlockPetg = gems >= PETG_UNLOCK_COST_GEMS;
+  const canUpgradeTech = techCost !== null && !techLevelLocked && coins >= techCost;
+  const petgLevelLocked = level < PETG_UNLOCK_MIN_LEVEL;
+  const canUnlockPetg = !petgLevelLocked && gems >= PETG_UNLOCK_COST_GEMS;
 
   const handleToggleFullscreen = async () => {
     try {
@@ -181,58 +200,90 @@ export function TopHud() {
           </span>
         </button>
 
-        {/* Global Extruder Tech Upgrade */}
-        <button
-          type="button"
-          onClick={() => upgradeRecyclerTech()}
-          disabled={isTechMax || !canUpgradeTech}
-          className={`hud-pill flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-md transition active:scale-95 whitespace-nowrap ${
-            isTechMax
-              ? 'bg-teal-950/90 text-teal-300 border-teal-500/60 cursor-default'
-              : canUpgradeTech
-                ? 'bg-teal-500/90 hover:bg-teal-400 text-slate-950 border-teal-300/80'
-                : 'bg-slate-900/75 text-slate-500 border-slate-700/70 cursor-not-allowed'
-          }`}
-          title={
-            isTechMax
-              ? 'Extruder Tech MAX — fastest cycles & 0% fail rate (always 1 Spool/cycle)'
-              : `Upgrade Extruder Lv.${recyclerTechLevel} → Lv.${recyclerTechLevel + 1}: faster cycles & -${techFailBoostPct}% fail risk (always 1 Spool/cycle)`
-          }
-        >
-          <span>Extruder Lv.{recyclerTechLevel}</span>
-          {isTechMax ? (
-            <span className="text-amber-300">MAX</span>
-          ) : (
-            <span className={canUpgradeTech ? 'text-teal-950/90' : 'text-rose-400'}>
-              ({techCost}c)
+          {/* Power Capacity Pill */}
+          <div
+            className={`hud-pill flex items-center gap-1 backdrop-blur-md border rounded-full px-2.5 py-1 shadow-lg whitespace-nowrap ${
+              isPowerAtCap || isPowerNearCap
+                ? 'bg-amber-950/92 border-amber-500/80 text-amber-200'
+                : 'bg-slate-900/88 border-slate-700/85 text-amber-300'
+            }`}
+            title={`Garage Power: ${usedPower}W / ${maxPower}W (+400W per Player Level)`}
+            aria-label={`Garage Power ${usedPower} of ${maxPower} Watts`}
+          >
+            <BoltIcon className="w-3.5 h-3.5 shrink-0 text-amber-400" />
+            <span className="text-xs font-extrabold tabular-nums">
+              {usedPower}/{maxPower}W
             </span>
-          )}
-        </button>
+          </div>
 
-        {/* Unlock PETG Tech */}
-        {!petgUnlocked && (
+          {/* Global Extruder Tech Upgrade */}
           <button
             type="button"
-            onClick={() => unlockPetg()}
-            disabled={!canUnlockPetg}
-            className={`hud-pill flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border shadow-md transition active:scale-95 whitespace-nowrap ${
-              canUnlockPetg
-                ? 'bg-purple-500 hover:bg-purple-400 text-white border-purple-300 shadow-purple-500/30'
-                : 'bg-slate-900/75 text-slate-500 border-purple-900/60 cursor-not-allowed'
+            onClick={() => upgradeRecyclerTech()}
+            disabled={isTechMax || !canUpgradeTech}
+            className={`hud-pill flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-bold border shadow-md transition active:scale-95 whitespace-nowrap ${
+              isTechMax
+                ? 'bg-teal-950/90 text-teal-300 border-teal-500/60 cursor-default'
+                : canUpgradeTech
+                  ? 'bg-teal-500/90 hover:bg-teal-400 text-slate-950 border-teal-300/80'
+                  : 'bg-slate-900/75 text-slate-500 border-slate-700/70 cursor-not-allowed'
             }`}
-            title="Unlock PETG filament bags, Lv.2+ prints, and high-value contracts"
+            title={
+              isTechMax
+                ? 'Extruder Tech MAX — fastest cycles & 0% fail rate (always 1 Spool/cycle)'
+                : techLevelLocked && nextTech
+                  ? `Requires Player Lv. ${nextTech.minLevel} (Cost: ${techCost}c)`
+                  : `Upgrade Extruder Lv.${recyclerTechLevel} → Lv.${recyclerTechLevel + 1}: faster cycles & -${techFailBoostPct}% fail risk (always 1 Spool/cycle)`
+            }
           >
-            <span>Unlock PETG</span>
-            <span
-              className={`inline-flex items-center gap-0.5 ${
-                canUnlockPetg ? 'text-amber-200' : 'text-rose-400'
-              }`}
-            >
-              ({PETG_UNLOCK_COST_GEMS}
-              <GemIcon className="w-3 h-3" />)
-            </span>
+            <span>Extruder Lv.{recyclerTechLevel}</span>
+            {isTechMax ? (
+              <span className="text-amber-300">MAX</span>
+            ) : techLevelLocked && nextTech ? (
+              <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded bg-amber-950/80 text-amber-300 border border-amber-500/40">
+                Req. Lv. {nextTech.minLevel}
+              </span>
+            ) : (
+              <span className={canUpgradeTech ? 'text-teal-950/90' : 'text-rose-400'}>
+                ({techCost}c)
+              </span>
+            )}
           </button>
-        )}
+
+          {/* Unlock PETG Tech */}
+          {!petgUnlocked && (
+            <button
+              type="button"
+              onClick={() => unlockPetg()}
+              disabled={!canUnlockPetg}
+              className={`hud-pill flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-extrabold border shadow-md transition active:scale-95 whitespace-nowrap ${
+                canUnlockPetg
+                  ? 'bg-purple-500 hover:bg-purple-400 text-white border-purple-300 shadow-purple-500/30'
+                  : 'bg-slate-900/75 text-slate-500 border-purple-900/60 cursor-not-allowed'
+              }`}
+              title={
+                petgLevelLocked
+                  ? `Unlock PETG Filament at Player Lv. ${PETG_UNLOCK_MIN_LEVEL} (Cost: ${PETG_UNLOCK_COST_GEMS} Gems)`
+                  : 'Unlock PETG filament bags, Lv.2+ prints, and high-value contracts'
+              }
+            >
+              <span>Unlock PETG</span>
+              {petgLevelLocked ? (
+                <span className="text-[10px] font-extrabold px-1.5 py-0.2 rounded bg-amber-950/80 text-amber-300 border border-amber-500/40">
+                  Req. Lv. {PETG_UNLOCK_MIN_LEVEL}
+                </span>
+              ) : (
+                <span
+                  className={`inline-flex items-center gap-0.5 ${
+                    canUnlockPetg ? 'text-amber-200' : 'text-rose-400'
+                  }`}
+                >
+                  ({PETG_UNLOCK_COST_GEMS}
+                  <GemIcon className="w-3 h-3" />)
+                </span>
+              )}
+            </button>
+          )}
       </div>
 
       {/* Right Controls: Fullscreen + Reset */}
@@ -272,10 +323,12 @@ export function TopHud() {
             <span className="inline-flex items-center gap-0.5 text-cyan-300 tabular-nums">
               +{recentLevelUp.bonusGems} Gems
             </span>
+            <span className="text-slate-500">·</span>
+            <span className="text-amber-300">⚡ Breaker Upgraded!</span>
             {recentLevelUp.milestone && (
               <>
-                <span className="text-slate-500">·</span>
-                <span className="text-emerald-300">{recentLevelUp.milestone}</span>
+                <span className="text-slate-500 hidden sm:inline">·</span>
+                <span className="text-emerald-300 hidden sm:inline">{recentLevelUp.milestone}</span>
               </>
             )}
           </div>

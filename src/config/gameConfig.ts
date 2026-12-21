@@ -17,6 +17,8 @@ export type FinishedInventory = Record<OrderId, number>;
 
 export interface RecyclerTechLevelConfig {
   level: number;
+  /** Minimum player level required to research this tier */
+  minLevel: number;
   /** Cycle duration multiplier applied across all materials (e.g., 0.85 => 15% faster) */
   cycleSpeedMultiplier: number;
   /** Failure probability multiplier (1.0 => full base fail rate, 0.0 => perfect reliability) */
@@ -28,6 +30,8 @@ export interface RecyclerTechLevelConfig {
 
 export interface PrinterLevelConfig {
   level: number;
+  /** Minimum player level required to upgrade a printer to this tier */
+  minLevel: number;
   durationMultiplier: number;
   /** Failure probability multiplier (1.0 => full base fail rate, 0.0 => perfect reliability) */
   failMultiplier: number;
@@ -42,6 +46,8 @@ export interface MachineConfig {
   shortLabel: string;
   description: string;
   costCoins: number;
+  /** Continuous electrical load in Watts when placed in the garage */
+  powerDraw: number;
   accentColor: string;
 }
 
@@ -126,6 +132,7 @@ export const SIM_TICK_MS = 250;
 export const MAX_MACHINE_LEVEL = 5;
 export const MAX_RECYCLER_TECH_LEVEL = 4;
 export const PETG_UNLOCK_COST_GEMS = 15;
+export const PETG_UNLOCK_MIN_LEVEL = 3;
 
 /** First N extrusions and first N prints are guaranteed to succeed (onboarding fairness) */
 export const GUARANTEED_SAFE_EXTRUSIONS = 3;
@@ -240,18 +247,18 @@ export const STARTING_STATE = {
  * Output is ALWAYS 1 Spool per cycle; upgrades strictly improve speed and reliability.
  */
 export const RECYCLER_TECH_LEVELS: RecyclerTechLevelConfig[] = [
-  { level: 1, cycleSpeedMultiplier: 1.0, failMultiplier: 1.0, spoolYield: 1, upgradeCostCoins: 0 },
-  { level: 2, cycleSpeedMultiplier: 0.85, failMultiplier: 0.6, spoolYield: 1, upgradeCostCoins: 60 },
-  { level: 3, cycleSpeedMultiplier: 0.70, failMultiplier: 0.3, spoolYield: 1, upgradeCostCoins: 150 },
-  { level: 4, cycleSpeedMultiplier: 0.55, failMultiplier: 0.0, spoolYield: 1, upgradeCostCoins: 300 },
+  { level: 1, minLevel: 1, cycleSpeedMultiplier: 1.0, failMultiplier: 1.0, spoolYield: 1, upgradeCostCoins: 0 },
+  { level: 2, minLevel: 2, cycleSpeedMultiplier: 0.85, failMultiplier: 0.6, spoolYield: 1, upgradeCostCoins: 60 },
+  { level: 3, minLevel: 3, cycleSpeedMultiplier: 0.70, failMultiplier: 0.3, spoolYield: 1, upgradeCostCoins: 150 },
+  { level: 4, minLevel: 4, cycleSpeedMultiplier: 0.55, failMultiplier: 0.0, spoolYield: 1, upgradeCostCoins: 300 },
 ];
 
 export const PRINTER_LEVELS: PrinterLevelConfig[] = [
-  { level: 1, durationMultiplier: 1.0, failMultiplier: 1.0, coinMultiplier: 1.0, upgradeCostCoins: 0 },
-  { level: 2, durationMultiplier: 0.85, failMultiplier: 0.6, coinMultiplier: 1.2, upgradeCostCoins: 100 },
-  { level: 3, durationMultiplier: 0.7225, failMultiplier: 0.3, coinMultiplier: 1.44, upgradeCostCoins: 220 },
-  { level: 4, durationMultiplier: 0.6141, failMultiplier: 0.0, coinMultiplier: 1.728, upgradeCostCoins: 400 },
-  { level: 5, durationMultiplier: 0.522, failMultiplier: 0.0, coinMultiplier: 2.0736, upgradeCostCoins: 680 },
+  { level: 1, minLevel: 1, durationMultiplier: 1.0, failMultiplier: 1.0, coinMultiplier: 1.0, upgradeCostCoins: 0 },
+  { level: 2, minLevel: 2, durationMultiplier: 0.85, failMultiplier: 0.6, coinMultiplier: 1.2, upgradeCostCoins: 100 },
+  { level: 3, minLevel: 3, durationMultiplier: 0.7225, failMultiplier: 0.3, coinMultiplier: 1.44, upgradeCostCoins: 220 },
+  { level: 4, minLevel: 4, durationMultiplier: 0.6141, failMultiplier: 0.0, coinMultiplier: 1.728, upgradeCostCoins: 400 },
+  { level: 5, minLevel: 5, durationMultiplier: 0.522, failMultiplier: 0.0, coinMultiplier: 2.0736, upgradeCostCoins: 680 },
 ];
 
 export const MACHINES: Record<MachineType, MachineConfig> = {
@@ -261,6 +268,7 @@ export const MACHINES: Record<MachineType, MachineConfig> = {
     shortLabel: 'Recycler',
     description: 'Turns raw plastic bags into PLA (5s) or PETG (20s) filament.',
     costCoins: 50,
+    powerDraw: 200,
     accentColor: '#14b8a6',
   },
   printer: {
@@ -269,6 +277,7 @@ export const MACHINES: Record<MachineType, MachineConfig> = {
     shortLabel: 'Printer',
     description: 'Prints goods for contracts. Upgrade to Lv.2+ for PETG prints.',
     costCoins: 120,
+    powerDraw: 300,
     accentColor: '#f97316',
   },
 };
@@ -646,8 +655,39 @@ export const XP_REWARDS = {
 } as const;
 
 export const LEVEL_MILESTONES: Record<number, string> = {
+  2: 'Machine Lv.2 Upgrades',
+  3: 'PETG Filament',
+  4: 'Machine Lv.4 Upgrades',
   5: 'CAD Workstation (Coming Soon)',
 };
+
+export const BASE_POWER_WATTS = 800;
+export const POWER_PER_LEVEL_WATTS = 400;
+
+export function getMaxPowerForLevel(level: number): number {
+  const safe = Math.max(1, Math.floor(level));
+  return BASE_POWER_WATTS + (safe - 1) * POWER_PER_LEVEL_WATTS;
+}
+
+export function getRequiredLevelForPower(watts: number): number {
+  if (watts <= BASE_POWER_WATTS) return 1;
+  return 1 + Math.ceil((watts - BASE_POWER_WATTS) / POWER_PER_LEVEL_WATTS);
+}
+
+/** Sums the continuous Watt draw of all machines placed on the grid. */
+export function getUsedPower(
+  grid: readonly (readonly ({ type: MachineType } | null)[])[],
+): number {
+  let total = 0;
+  for (const row of grid) {
+    for (const cell of row) {
+      if (cell) {
+        total += MACHINES[cell.type].powerDraw;
+      }
+    }
+  }
+  return total;
+}
 
 export function getXpForNextLevel(level: number): number {
   const safe = Math.max(1, Math.floor(level));
