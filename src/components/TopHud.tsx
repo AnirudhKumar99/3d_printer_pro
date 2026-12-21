@@ -3,6 +3,8 @@ import {
   MAX_RECYCLER_TECH_LEVEL,
   PETG_UNLOCK_COST_GEMS,
   getNextRecyclerTechCost,
+  getRecyclerTechConfig,
+  getReliabilityBoostPercent,
   getUsedStorage,
 } from '../config/gameConfig';
 import { useGameStore } from '../store/gameStore';
@@ -73,6 +75,11 @@ export function TopHud() {
   const isNearFull = !isFull && usedStorage >= maxStorage * 0.85;
 
   const isTechMax = recyclerTechLevel >= MAX_RECYCLER_TECH_LEVEL;
+  const curTech = getRecyclerTechConfig(recyclerTechLevel);
+  const nextTech = isTechMax ? null : getRecyclerTechConfig(recyclerTechLevel + 1);
+  const techFailBoostPct = nextTech
+    ? getReliabilityBoostPercent(curTech.failMultiplier, nextTech.failMultiplier)
+    : 0;
   const techCost = getNextRecyclerTechCost(recyclerTechLevel);
   const canUpgradeTech = techCost !== null && coins >= techCost;
   const canUnlockPetg = gems >= PETG_UNLOCK_COST_GEMS;
@@ -152,7 +159,11 @@ export function TopHud() {
                 ? 'bg-teal-500/90 hover:bg-teal-400 text-slate-950 border-teal-300/80'
                 : 'bg-slate-900/75 text-slate-500 border-slate-700/70 cursor-not-allowed'
           }`}
-          title="Upgrade global Recycler speed and spool yield for ALL Recyclers"
+          title={
+            isTechMax
+              ? 'Extruder Tech MAX — fastest cycles & 0% fail rate (always 1 Spool/cycle)'
+              : `Upgrade Extruder Lv.${recyclerTechLevel} → Lv.${recyclerTechLevel + 1}: faster cycles & -${techFailBoostPct}% fail risk (always 1 Spool/cycle)`
+          }
         >
           <span>Extruder Lv.{recyclerTechLevel}</span>
           {isTechMax ? (

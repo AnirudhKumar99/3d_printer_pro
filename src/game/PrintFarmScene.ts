@@ -6,7 +6,6 @@ import {
   MAX_MACHINE_LEVEL,
   TILE_H,
   TILE_W,
-  getRecyclerYieldForTech,
   getUsedStorage,
   isTileUnlocked,
   type FilamentMaterial,
@@ -41,6 +40,10 @@ interface MachineVisual {
   barText: Phaser.GameObjects.Text;
   pickup: Phaser.GameObjects.Image;
   pickupGlow: Phaser.GameObjects.Ellipse;
+  failBubbleRing: Phaser.GameObjects.Graphics;
+  failXBadge: Phaser.GameObjects.Graphics;
+  spaghettiGfx: Phaser.GameObjects.Graphics;
+  lastSmokeAt: number;
   currentPickupTex: string;
   humTween: Phaser.Tweens.Tween | null;
   bobTween: Phaser.Tweens.Tween | null;
@@ -622,14 +625,27 @@ export class PrintFarmScene extends Phaser.Scene {
       const cell = store.grid[visual.row]?.[visual.col];
       if (!cell || !cell.job || !isJobComplete(cell.job, now)) continue;
 
+      // First ensure any completed job resolves its fail roll once before checking outcome
+      if (cell.job.outcome === undefined) {
+        store.resolveCompletedJobs(now);
+      }
+      const latestCell = useGameStore.getState().grid[visual.row]?.[visual.col];
+      if (!latestCell || !latestCell.job || !isJobComplete(latestCell.job, now)) continue;
+
+      if (latestCell.job.outcome === 'failed') {
+        const res = store.collectMachineById(id);
+        if (res.status === 'cleared_failure') {
+          this.sweepCollectedAny = true;
+          this.spawnBurst(visual.row, visual.col, 0xf87171);
+          this.popMachineBounce(id);
+        }
+        continue;
+      }
+
       // Debounce "Storage Full! (X/Y)" once per blocked machine per sweep (Recyclers & Printers)
       const yieldAmt =
-        cell.type === 'recycler'
-          ? cell.job.rewardSpools ??
-            getRecyclerYieldForTech(
-              store.recyclerTechLevel,
-              cell.job.material === 'petg' ? 'petg' : 'pla',
-            )
+        latestCell.type === 'recycler'
+          ? 1
           : 1;
       if (usedNow + yieldAmt > store.maxStorage) {
         if (this.sweepBlockedFullIds.has(id)) continue;
@@ -696,6 +712,10 @@ export class PrintFarmScene extends Phaser.Scene {
           : 0xfbbf24;
       this.spawnBurst(visual.row, visual.col, tint);
       this.popMachineBounce(machineId);
+    } else if (res.status === 'cleared_failure') {
+      this.sweepCollectedAny = true;
+      this.spawnBurst(visual.row, visual.col, 0xf87171);
+      this.popMachineBounce(machineId);
     } else if (res.status === 'storage_full') {
       this.sweepBlockedFullIds.add(machineId);
       this.popMachineBounce(machineId, 1.07);
@@ -709,6 +729,9 @@ export class PrintFarmScene extends Phaser.Scene {
 
     if (result.action === 'collected' && cell) {
       this.spawnBurst(row, col, cell.type === 'recycler' ? 0x38bdf8 : 0xfbbf24);
+      this.popMachineBounce(cell.id);
+    } else if (result.action === 'cleared_failure' && cell) {
+      this.spawnBurst(row, col, 0xf87171);
       this.popMachineBounce(cell.id);
     } else if (result.action === 'storage_full' && cell) {
       this.popMachineBounce(cell.id, 1.07);
@@ -876,6 +899,10 @@ export class PrintFarmScene extends Phaser.Scene {
     barText.setDepth(112 + entity.row + entity.col);
     barText.setVisible(false);
 
+    const spaghettiGfx = this.add.graphics();
+    spaghettiGfx.setDepth(108 + entity.row + entity.col);
+    spaghettiGfx.setVisible(false);
+
     const pickupGlow = this.add.ellipse(
       0,
       0,
@@ -887,11 +914,19 @@ export class PrintFarmScene extends Phaser.Scene {
     pickupGlow.setDepth(999 + entity.row + entity.col);
     pickupGlow.setVisible(false);
 
+    const failBubbleRing = this.add.graphics();
+    failBubbleRing.setDepth(1000 + entity.row + entity.col);
+    failBubbleRing.setVisible(false);
+
     // Floating pickup icon: ALWAYS directly interactive with high depth (1000 + r + c) and padded hit area!
     const pickup = this.add.image(0, 0, pickupKey);
     pickup.setOrigin(0.5, 0.5);
     pickup.setDepth(1000 + entity.row + entity.col);
     pickup.setVisible(false);
+
+    const failXBadge = this.add.graphics();
+    failXBadge.setDepth(1001 + entity.row + entity.col);
+    failXBadge.setVisible(false);
     // Generous circular hit area in texture coordinates (128x128 at 2x TEX_SCALE)
     pickup.setInteractive(new Phaser.Geom.Circle(64, 64, 68), Phaser.Geom.Circle.Contains);
     if (pickup.input) {
@@ -937,6 +972,10 @@ export class PrintFarmScene extends Phaser.Scene {
       barText,
       pickup,
       pickupGlow,
+      failBubbleRing,
+      failXBadge,
+      spaghettiGfx,
+      lastSmokeAt: 0,
       currentPickupTex: pickupKey,
       humTween: null,
       bobTween: null,
@@ -987,8 +1026,11 @@ export class PrintFarmScene extends Phaser.Scene {
     v.barFill.setDepth(111 + d);
     v.barText.setDepth(112 + d);
     v.statusDot.setDepth(115 + d);
+    v.spaghettiGfx.setDepth(108 + d);
     v.pickupGlow.setDepth(999 + d);
+    v.failBubbleRing.setDepth(1000 + d);
     v.pickup.setDepth(1000 + d);
+    v.failXBadge.setDepth(1001 + d);
     v.fullTag.setDepth(1002 + d);
   }
 
@@ -1020,12 +1062,19 @@ export class PrintFarmScene extends Phaser.Scene {
     visual.pickup.setScale((0.78 * this.gridScale) / TEX_SCALE);
     visual.pickupGlow.setPosition(pos.x, pickupY);
     visual.pickupGlow.setSize(48 * this.gridScale, 48 * this.gridScale);
+    visual.failBubbleRing.setPosition(pos.x, pickupY);
+    visual.failXBadge.setPosition(pos.x, pickupY);
+    visual.spaghettiGfx.setPosition(pos.x, pos.y - 26 * this.gridScale);
     visual.fullTag.setPosition(pos.x, pickupY - 22 * this.gridScale);
 
     if (visual.bobTween) {
       visual.bobTween.stop();
+      const targets =
+        visual.lastStatus === 'failed'
+          ? [visual.pickup, visual.pickupGlow, visual.failBubbleRing, visual.failXBadge]
+          : [visual.pickup, visual.pickupGlow];
       visual.bobTween = this.tweens.add({
-        targets: [visual.pickup, visual.pickupGlow],
+        targets,
         y: pickupY - 10 * this.gridScale,
         duration: 620,
         yoyo: true,
@@ -1064,6 +1113,9 @@ export class PrintFarmScene extends Phaser.Scene {
     v.barText.destroy();
     v.pickup.destroy();
     v.pickupGlow.destroy();
+    v.failBubbleRing.destroy();
+    v.failXBadge.destroy();
+    v.spaghettiGfx.destroy();
   }
 
   private popMachineBounce(id: string, strength = 1.09): void {
@@ -1088,7 +1140,69 @@ export class PrintFarmScene extends Phaser.Scene {
     v.glowTween = null;
     v.idleDotTween?.stop();
     v.idleDotTween = null;
+    v.sprite.clearTint();
     v.sprite.setScale(v.baseScale);
+  }
+
+  private drawFailedMarkers(v: MachineVisual, entity: MachineEntity): void {
+    const r = 24 * this.gridScale;
+    v.failBubbleRing.clear();
+    v.failBubbleRing.lineStyle(2.4, 0xef4444, 0.96);
+    v.failBubbleRing.strokeCircle(0, 0, r);
+
+    const xSize = Math.max(8, 10 * this.gridScale);
+    v.failXBadge.clear();
+    v.failXBadge.lineStyle(4.2, 0x0f172a, 0.92);
+    v.failXBadge.beginPath();
+    v.failXBadge.moveTo(-xSize, -xSize);
+    v.failXBadge.lineTo(xSize, xSize);
+    v.failXBadge.moveTo(xSize, -xSize);
+    v.failXBadge.lineTo(-xSize, xSize);
+    v.failXBadge.strokePath();
+
+    v.failXBadge.lineStyle(2.6, 0xef4444, 1);
+    v.failXBadge.beginPath();
+    v.failXBadge.moveTo(-xSize, -xSize);
+    v.failXBadge.lineTo(xSize, xSize);
+    v.failXBadge.moveTo(xSize, -xSize);
+    v.failXBadge.lineTo(-xSize, xSize);
+    v.failXBadge.strokePath();
+
+    v.spaghettiGfx.clear();
+    if (entity.type === 'printer') {
+      const matColor = entity.job?.material === 'petg' ? 0xc084fc : 0x38bdf8;
+      const s = this.gridScale;
+      v.spaghettiGfx.lineStyle(2.2 * Math.max(0.8, s), matColor, 0.92);
+      v.spaghettiGfx.beginPath();
+      v.spaghettiGfx.moveTo(-14 * s, 2 * s);
+      v.spaghettiGfx.lineTo(-6 * s, -6 * s);
+      v.spaghettiGfx.lineTo(1 * s, 4 * s);
+      v.spaghettiGfx.lineTo(9 * s, -5 * s);
+      v.spaghettiGfx.lineTo(14 * s, 3 * s);
+      v.spaghettiGfx.lineTo(5 * s, 7 * s);
+      v.spaghettiGfx.lineTo(-8 * s, 5 * s);
+      v.spaghettiGfx.lineTo(-3 * s, -2 * s);
+      v.spaghettiGfx.lineTo(7 * s, 1 * s);
+      v.spaghettiGfx.strokePath();
+    }
+  }
+
+  private spawnSmokePuff(row: number, col: number): void {
+    const pos = this.isoToScreen(row, col);
+    const startX = pos.x + (Math.random() * 10 - 5) * this.gridScale;
+    const startY = pos.y - 68 * this.gridScale;
+    const puff = this.add.circle(startX, startY, 5.5 * Math.max(0.8, this.gridScale), 0x475569, 0.72);
+    puff.setDepth(1010 + row + col);
+    this.tweens.add({
+      targets: puff,
+      x: startX + (Math.random() * 14 - 7) * this.gridScale,
+      y: startY - 26 * this.gridScale,
+      scale: { from: 0.7, to: 1.75 },
+      alpha: { from: 0.75, to: 0 },
+      duration: 780,
+      ease: 'Quad.easeOut',
+      onComplete: () => puff.destroy(),
+    });
   }
 
   private applyMachineState(
@@ -1105,33 +1219,40 @@ export class PrintFarmScene extends Phaser.Scene {
       this.spawnBurst(v.row, v.col, 0xfbbf24);
     }
 
-    // Keep pickup sprite texture & glow tint matched to PLA vs PETG or product type
+    // Keep pickup sprite texture & glow tint matched to PLA vs PETG, product type, or failed red ring
     const desiredTex = getPickupTextureKey(entity);
-    if (v.currentPickupTex !== desiredTex) {
-      v.currentPickupTex = desiredTex;
-      v.pickup.setTexture(desiredTex);
-      const glowHex =
-        desiredTex === TEXTURE_KEYS.spoolPetg
-          ? 0xc084fc
-          : desiredTex === TEXTURE_KEYS.spool
-            ? 0x22d3ee
-            : desiredTex === TEXTURE_KEYS.cableClip
-              ? 0x38bdf8
-              : desiredTex === TEXTURE_KEYS.miniPlanter
-                ? 0x34d399
-                : desiredTex === TEXTURE_KEYS.phoneStand
-                  ? 0x818cf8
-                  : desiredTex === TEXTURE_KEYS.droneFrame
-                    ? 0xfb7185
-                    : 0xfbbf24;
-      v.pickupGlow.setFillStyle(glowHex, 0.34);
-    }
-
     const status: MachineStatus = !entity.job
       ? 'idle'
-      : isJobComplete(entity.job, now)
-        ? 'ready'
-        : 'working';
+      : !isJobComplete(entity.job, now)
+        ? 'working'
+        : entity.job.outcome === 'failed'
+          ? 'failed'
+          : 'ready';
+    const isFailed = status === 'failed';
+    if (v.currentPickupTex !== desiredTex || v.lastStatus !== status) {
+      v.currentPickupTex = desiredTex;
+      v.pickup.setTexture(desiredTex);
+      if (isFailed) {
+        v.pickupGlow.setFillStyle(0xef4444, 0.28);
+      } else {
+        const glowHex =
+          desiredTex === TEXTURE_KEYS.spoolPetg
+            ? 0xc084fc
+            : desiredTex === TEXTURE_KEYS.spool
+              ? 0x22d3ee
+              : desiredTex === TEXTURE_KEYS.cableClip
+                ? 0x38bdf8
+                : desiredTex === TEXTURE_KEYS.miniPlanter
+                  ? 0x34d399
+                  : desiredTex === TEXTURE_KEYS.phoneStand
+                    ? 0x818cf8
+                    : desiredTex === TEXTURE_KEYS.droneFrame
+                      ? 0xfb7185
+                      : 0xfbbf24;
+        v.pickupGlow.setFillStyle(glowHex, 0.34);
+      }
+    }
+
     const pos = this.isoToScreen(entity.row, entity.col);
     const headOffsetY = (entity.type === 'recycler' ? 78 : 90) * this.gridScale;
 
@@ -1145,7 +1266,18 @@ export class PrintFarmScene extends Phaser.Scene {
         v.barText.setVisible(false);
         v.pickup.setVisible(false);
         v.pickupGlow.setVisible(false);
+        v.failBubbleRing.setVisible(false);
+        v.failXBadge.setVisible(false);
+        v.spaghettiGfx.setVisible(false);
         v.fullTag.setVisible(false);
+        v.pickup.setAlpha(1);
+        v.pickup.clearTint();
+        v.statusDot.clear();
+        const dotColor = v.type === 'recycler' ? 0x2dd4bf : 0xfb923c;
+        v.statusDot.fillStyle(0x0f172a, 0.75);
+        v.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 7.5);
+        v.statusDot.fillStyle(dotColor, 1);
+        v.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 4.8);
         v.statusDot.setVisible(true);
         v.statusDot.setAlpha(1);
         v.idleDotTween = this.tweens.add({
@@ -1160,7 +1292,12 @@ export class PrintFarmScene extends Phaser.Scene {
         v.statusDot.setVisible(false);
         v.pickup.setVisible(false);
         v.pickupGlow.setVisible(false);
+        v.failBubbleRing.setVisible(false);
+        v.failXBadge.setVisible(false);
+        v.spaghettiGfx.setVisible(false);
         v.fullTag.setVisible(false);
+        v.pickup.setAlpha(1);
+        v.pickup.clearTint();
         v.barBg.setVisible(true);
         v.barFill.setVisible(true);
         v.barText.setVisible(true);
@@ -1174,11 +1311,71 @@ export class PrintFarmScene extends Phaser.Scene {
           repeat: -1,
           ease: 'Sine.easeInOut',
         });
+      } else if (status === 'failed') {
+        v.barBg.setVisible(false);
+        v.barFill.setVisible(false);
+        v.barText.setVisible(false);
+        v.fullTag.setVisible(false);
+
+        const basePickupY = pos.y - headOffsetY - 14 * this.gridScale;
+        v.pickup.setPosition(pos.x, basePickupY);
+        v.pickup.setAlpha(0.55);
+        v.pickup.setTint(0xfca5a5);
+        v.pickup.setVisible(true);
+
+        v.pickupGlow.setPosition(pos.x, basePickupY);
+        v.pickupGlow.setVisible(true);
+
+        this.drawFailedMarkers(v, entity);
+        v.failBubbleRing.setPosition(pos.x, basePickupY);
+        v.failBubbleRing.setVisible(true);
+        v.failXBadge.setPosition(pos.x, basePickupY);
+        v.failXBadge.setVisible(true);
+
+        if (entity.type === 'printer') {
+          v.spaghettiGfx.setPosition(pos.x, pos.y - 26 * this.gridScale);
+          v.spaghettiGfx.setVisible(true);
+          v.statusDot.setVisible(false);
+        } else {
+          v.spaghettiGfx.setVisible(false);
+          v.sprite.setTint(0xfca5a5);
+          v.statusDot.clear();
+          v.statusDot.fillStyle(0x0f172a, 0.85);
+          v.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 8);
+          v.statusDot.fillStyle(0xef4444, 1);
+          v.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 5.2);
+          v.statusDot.setVisible(true);
+          v.statusDot.setAlpha(1);
+          v.lastSmokeAt = 0;
+        }
+
+        v.bobTween = this.tweens.add({
+          targets: [v.pickup, v.pickupGlow, v.failBubbleRing, v.failXBadge],
+          y: basePickupY - 7 * this.gridScale,
+          duration: 520,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.easeInOut',
+        });
+        v.glowTween = this.tweens.add({
+          targets: v.pickupGlow,
+          scale: { from: 0.9, to: 1.28 },
+          alpha: { from: 0.22, to: 0.52 },
+          duration: 520,
+          yoyo: true,
+          repeat: -1,
+          ease: 'Sine.easeInOut',
+        });
       } else {
         v.statusDot.setVisible(false);
         v.barBg.setVisible(false);
         v.barFill.setVisible(false);
         v.barText.setVisible(false);
+        v.failBubbleRing.setVisible(false);
+        v.failXBadge.setVisible(false);
+        v.spaghettiGfx.setVisible(false);
+        v.pickup.setAlpha(1);
+        v.pickup.clearTint();
         v.pickup.setVisible(true);
         v.pickupGlow.setVisible(true);
 
@@ -1206,18 +1403,14 @@ export class PrintFarmScene extends Phaser.Scene {
       }
     }
 
+    if (status === 'failed' && entity.type === 'recycler' && now - v.lastSmokeAt >= 700) {
+      v.lastSmokeAt = now;
+      this.spawnSmokePuff(entity.row, entity.col);
+    }
+
     const barnState = useGameStore.getState();
     const usedNow = getUsedStorage(barnState.filament, barnState.finishedInventory);
-    const pendingYield =
-      entity.job
-        ? entity.type === 'recycler'
-          ? entity.job.rewardSpools ??
-            getRecyclerYieldForTech(
-              barnState.recyclerTechLevel,
-              entity.job.material === 'petg' ? 'petg' : 'pla',
-            )
-          : 1
-        : 0;
+    const pendingYield = entity.job ? 1 : 0;
     const isBlockedFull =
       status === 'ready' &&
       (storageFull || usedNow + pendingYield > barnState.maxStorage);
@@ -1312,10 +1505,25 @@ export class PrintFarmScene extends Phaser.Scene {
     const now = Date.now();
     this.renderSweepTrail(now);
     const state = useGameStore.getState();
-    const storageFull = getUsedStorage(state.filament, state.finishedInventory) >= state.maxStorage;
+    // Roll any newly completed jobs once on frame transition
+    for (let r = 0; r < GRID_ROWS; r++) {
+      let resolved = false;
+      for (let c = 0; c < GRID_COLS; c++) {
+        const cell = state.grid[r][c];
+        if (cell?.job && cell.job.outcome === undefined && isJobComplete(cell.job, now)) {
+          state.resolveCompletedJobs(now);
+          resolved = true;
+          break;
+        }
+      }
+      if (resolved) break;
+    }
+    const latestState = useGameStore.getState();
+    const storageFull =
+      getUsedStorage(latestState.filament, latestState.finishedInventory) >= latestState.maxStorage;
     for (let r = 0; r < GRID_ROWS; r++) {
       for (let c = 0; c < GRID_COLS; c++) {
-        const entity = state.grid[r][c];
+        const entity = latestState.grid[r][c];
         if (!entity) continue;
         const visual = this.machineVisuals.get(entity.id);
         if (visual) {

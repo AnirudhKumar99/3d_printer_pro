@@ -13,14 +13,16 @@ import { useGameStore } from './store/gameStore';
 export function App() {
   const saveGame = useGameStore((s) => s.saveGame);
   const processContractCooldowns = useGameStore((s) => s.processContractCooldowns);
+  const resolveCompletedJobs = useGameStore((s) => s.resolveCompletedJobs);
   const cancelMoveMode = useGameStore((s) => s.cancelMoveMode);
   const setBuildMode = useGameStore((s) => s.setBuildMode);
   const setDraggingMaterial = useGameStore((s) => s.setDraggingMaterial);
   const closeStorageModal = useGameStore((s) => s.closeStorageModal);
   const closeBuildCatalog = useGameStore((s) => s.closeBuildCatalog);
 
-  // Auto-save periodically, tick contract cooldowns, handle Escape
+  // Auto-save periodically, tick contract cooldowns & failure resolution, handle Escape
   useEffect(() => {
+    resolveCompletedJobs();
     processContractCooldowns();
 
     const saveId = window.setInterval(() => {
@@ -28,6 +30,7 @@ export function App() {
     }, AUTO_SAVE_INTERVAL_MS);
 
     const simId = window.setInterval(() => {
+      resolveCompletedJobs();
       processContractCooldowns();
     }, SIM_TICK_MS);
 
@@ -35,6 +38,7 @@ export function App() {
       if (document.visibilityState === 'hidden') {
         saveGame();
       } else {
+        resolveCompletedJobs();
         processContractCooldowns();
       }
     };
@@ -63,6 +67,7 @@ export function App() {
   }, [
     saveGame,
     processContractCooldowns,
+    resolveCompletedJobs,
     cancelMoveMode,
     setBuildMode,
     setDraggingMaterial,

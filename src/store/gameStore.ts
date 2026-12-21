@@ -5,6 +5,8 @@ import {
   CONTRACT_TEMPLATES,
   GRID_COLS,
   GRID_ROWS,
+  GUARANTEED_SAFE_EXTRUSIONS,
+  GUARANTEED_SAFE_PRINTS,
   LEGACY_V1_GRID_SIZE,
   MACHINES,
   MATERIAL_META,
@@ -30,8 +32,9 @@ import {
   getNextRecyclerTechCost,
   getNextStorageTier,
   getOrderStatsForLevel,
+  getPrinterFailRate,
   getRecyclerCycleMsForTech,
-  getRecyclerYieldForTech,
+  getRecyclerFailRate,
   getUsedStorage,
   isTileUnlocked,
   type ContractRequirement,
@@ -51,6 +54,8 @@ export interface ActiveJob {
   durationMs: number;
   rewardSpools?: number;
   tipCoins?: number;
+  /** Rolled exactly once when the timer finishes; persisted so reloads never re-roll */
+  outcome?: 'success' | 'failed';
 }
 
 export interface MachineEntity {
@@ -60,6 +65,8 @@ export interface MachineEntity {
   col: number;
   /** Individual upgrade level (1..5) used by 3D Printers only; omitted on Recyclers */
   level?: number;
+  /** Bad-luck protection: if true, the next run on this machine cannot fail */
+  lastRunFailed?: boolean;
   job: ActiveJob | null;
 }
 
@@ -79,7 +86,7 @@ export type ContractSlot =
 
 export type GridCell = MachineEntity | null;
 
-export type MachineStatus = 'idle' | 'working' | 'ready';
+export type MachineStatus = 'idle' | 'working' | 'ready' | 'failed';
 
 export type InspectorTab = 'orders' | 'upgrade';
 
@@ -106,6 +113,8 @@ export interface PersistedGameState {
   maxStorage: number;
   recyclerTechLevel: number;
   petgUnlocked: boolean;
+  totalExtrusions: number;
+  totalPrints: number;
   finishedInventory: FinishedInventory;
   activeContracts: ContractSlot[];
   grid: GridCell[][];
@@ -114,7 +123,7 @@ export interface PersistedGameState {
 }
 
 export interface CollectResult {
-  status: 'collected' | 'storage_full' | 'none';
+  status: 'collected' | 'cleared_failure' | 'storage_full' | 'none';
   collected?: boolean;
   reason?: 'storage_full';
   needed?: number;
@@ -153,6 +162,7 @@ export interface GameActions {
   startPrintOrder: (row: number, col: number, orderId: OrderId) => boolean;
   collectMachine: (row: number, col: number) => CollectResult;
   collectMachineById: (machineId: string) => CollectResult;
+  resolveCompletedJobs: (now?: number) => boolean;
   handleTileTap: (row: number, col: number) => {
     action:
       | 'none'
@@ -160,6 +170,7 @@ export interface GameActions {
       | 'moved'
       | 'started_recycle'
       | 'collected'
+      | 'cleared_failure'
       | 'storage_full'
       | 'selected_machine'
       | 'busy'
@@ -182,6 +193,8 @@ export interface GameState {
   maxStorage: number;
   recyclerTechLevel: number;
   petgUnlocked: boolean;
+  totalExtrusions: number;
+  totalPrints: number;
   finishedInventory: FinishedInventory;
   activeContracts: ContractSlot[];
   grid: GridCell[][];
@@ -289,6 +302,8 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
     maxStorage: getMaxStorageForTier(storageTier),
     recyclerTechLevel: STARTING_STATE.recyclerTechLevel,
     petgUnlocked: STARTING_STATE.petgUnlocked,
+    totalExtrusions: 0,
+    totalPrints: 0,
     finishedInventory: createEmptyInventory(),
     activeContracts: createInitialContracts(),
     grid,
@@ -488,8 +503,9 @@ function migrateGrid(rawGrid: unknown, saveVersion: number): GridCell[][] | null
             orderId: isOrderId(j.orderId) ? j.orderId : j.kind === 'print' ? 'cable_clip' : undefined,
             startedAt: j.startedAt,
             durationMs: Math.max(500, j.durationMs),
-            rewardSpools: migratedSpools,
+            rewardSpools: j.kind === 'recycle' ? 1 : migratedSpools,
             tipCoins: typeof j.tipCoins === 'number' ? j.tipCoins : undefined,
+            outcome: j.outcome === 'success' || j.outcome === 'failed' ? j.outcome : undefined,
           };
         }
       }
@@ -502,6 +518,7 @@ function migrateGrid(rawGrid: unknown, saveVersion: number): GridCell[][] | null
               row: destR,
               col: destC,
               level: clampMachineLevel(candidate.level),
+              lastRunFailed: Boolean(candidate.lastRunFailed),
               job: safeJob,
             }
           : {
@@ -509,6 +526,7 @@ function migrateGrid(rawGrid: unknown, saveVersion: number): GridCell[][] | null
               type: candidate.type,
               row: destR,
               col: destC,
+              lastRunFailed: Boolean(candidate.lastRunFailed),
               job: safeJob,
             };
     }
@@ -590,6 +608,14 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       maxStorage,
       recyclerTechLevel: clampRecyclerTechLevel(parsed.recyclerTechLevel),
       petgUnlocked,
+      totalExtrusions:
+        typeof parsed.totalExtrusions === 'number' && Number.isFinite(parsed.totalExtrusions)
+          ? Math.max(0, Math.floor(parsed.totalExtrusions))
+          : 0,
+      totalPrints:
+        typeof parsed.totalPrints === 'number' && Number.isFinite(parsed.totalPrints)
+          ? Math.max(0, Math.floor(parsed.totalPrints))
+          : 0,
       finishedInventory: migratedInventory,
       activeContracts: migrateContracts(parsed.activeContracts, petgUnlocked),
       grid: migratedGrid,
@@ -625,6 +651,8 @@ function writePersistedState(state: GameState): number {
       maxStorage: state.maxStorage,
       recyclerTechLevel: state.recyclerTechLevel,
       petgUnlocked: state.petgUnlocked,
+      totalExtrusions: state.totalExtrusions,
+      totalPrints: state.totalPrints,
       finishedInventory: state.finishedInventory,
       activeContracts: state.activeContracts,
       grid: state.grid,
@@ -646,7 +674,8 @@ export function isJobComplete(job: ActiveJob | null, now = Date.now()): boolean 
 
 export function getMachineStatus(machine: MachineEntity, now = Date.now()): MachineStatus {
   if (!machine.job) return 'idle';
-  return isJobComplete(machine.job, now) ? 'ready' : 'working';
+  if (!isJobComplete(machine.job, now)) return 'working';
+  return machine.job.outcome === 'failed' ? 'failed' : 'ready';
 }
 
 export function getJobProgress(job: ActiveJob, now = Date.now()): number {
@@ -1243,7 +1272,6 @@ export const useGameStore = create<GameStore>((set, get) => {
         return false;
       }
 
-      const yieldSpools = getRecyclerYieldForTech(state.recyclerTechLevel, material);
       const durationMs = getRecyclerCycleMsForTech(state.recyclerTechLevel, material);
       const nextCoins = state.coins - meta.rawCost;
 
@@ -1255,7 +1283,8 @@ export const useGameStore = create<GameStore>((set, get) => {
           material,
           startedAt: Date.now(),
           durationMs,
-          rewardSpools: yieldSpools,
+          // Locked to 1 Spool per cycle across all Extruder Tech levels
+          rewardSpools: 1,
         },
       };
       const label =
@@ -1338,9 +1367,78 @@ export const useGameStore = create<GameStore>((set, get) => {
       return true;
     },
 
-    collectMachine: (row, col) => {
+    resolveCompletedJobs: (now = Date.now()) => {
       const state = get();
+      let changed = false;
+      let nextExtrusions = state.totalExtrusions;
+      let nextPrints = state.totalPrints;
+      let nextGrid: GridCell[][] | null = null;
+
+      for (let r = 0; r < GRID_ROWS; r++) {
+        for (let c = 0; c < GRID_COLS; c++) {
+          const cell = state.grid[r][c];
+          if (!cell || !cell.job || cell.job.outcome) continue;
+          if (now < cell.job.startedAt + cell.job.durationMs) continue;
+
+          if (!nextGrid) nextGrid = cloneGrid(state.grid);
+          const target = nextGrid[r][c]!;
+          const job = target.job!;
+
+          let failed = false;
+          if (job.kind === 'recycle') {
+            const mat: FilamentMaterial = isFilamentMaterial(job.material) ? job.material : 'pla';
+            const canFail =
+              nextExtrusions >= GUARANTEED_SAFE_EXTRUSIONS && !target.lastRunFailed;
+            if (canFail) {
+              const failRate = getRecyclerFailRate(state.recyclerTechLevel, mat);
+              failed = Math.random() < failRate;
+            }
+            nextExtrusions += 1;
+          } else {
+            const orderId: OrderId = job.orderId && isOrderId(job.orderId) ? job.orderId : 'cable_clip';
+            const orderCfg = PRINT_ORDER_MAP[orderId];
+            const canFail = nextPrints >= GUARANTEED_SAFE_PRINTS && !target.lastRunFailed;
+            if (canFail && orderCfg) {
+              const failRate = getPrinterFailRate(clampMachineLevel(target.level), orderCfg);
+              failed = Math.random() < failRate;
+            }
+            nextPrints += 1;
+          }
+
+          nextGrid[r][c] = {
+            ...target,
+            lastRunFailed: failed,
+            job: {
+              ...job,
+              outcome: failed ? 'failed' : 'success',
+            },
+          };
+          changed = true;
+        }
+      }
+
+      if (!changed || !nextGrid) return false;
+      const updated: GameState = {
+        ...state,
+        grid: nextGrid,
+        totalExtrusions: nextExtrusions,
+        totalPrints: nextPrints,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        grid: nextGrid,
+        totalExtrusions: nextExtrusions,
+        totalPrints: nextPrints,
+        lastSavedAt: savedAt,
+      });
+      return true;
+    },
+
+    collectMachine: (row, col) => {
       if (!isValidCoord(row, col)) return { status: 'none' };
+      // Guarantee outcome is rolled exactly once before checking ready vs failed
+      get().resolveCompletedJobs(Date.now());
+      const state = get();
       const cell = state.grid[row][col];
       if (!cell || !cell.job) return { status: 'none' };
 
@@ -1351,6 +1449,28 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
 
       const job = cell.job;
+
+      // Failed machine clearing (no storage check, strict material loss — resets to idle)
+      if (job.outcome === 'failed') {
+        const text = job.kind === 'recycle' ? 'Clog Cleared!' : 'Spaghetti Cleared!';
+        const color = '#f87171';
+        const nextGrid = cloneGrid(state.grid);
+        nextGrid[row][col] = { ...cell, job: null };
+        const pendingFeedback = queueFeedback(state.pendingFeedback, row, col, text, color);
+        const updated: GameState = {
+          ...state,
+          grid: nextGrid,
+          pendingFeedback,
+        };
+        const savedAt = writePersistedState(updated);
+        set({
+          grid: nextGrid,
+          pendingFeedback,
+          lastSavedAt: savedAt,
+        });
+        return { status: 'cleared_failure', collected: false, text, color };
+      }
+
       const usedNow = getUsedStorage(state.filament, state.finishedInventory);
       let nextCoins = state.coins;
       let nextFilament = state.filament;
@@ -1360,8 +1480,8 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (job.kind === 'recycle') {
         const material: FilamentMaterial = isFilamentMaterial(job.material) ? job.material : 'pla';
         const meta = MATERIAL_META[material];
-        const spoolGain =
-          job.rewardSpools ?? getRecyclerYieldForTech(state.recyclerTechLevel, material);
+        // Locked to 1 Spool per cycle across all Extruder Tech levels
+        const spoolGain = 1;
 
         // Strict-fit Barn capacity check: block collection unless the FULL spool yield fits
         if (usedNow + spoolGain > state.maxStorage) {
@@ -1383,7 +1503,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           [material]: (state.filament[material] ?? 0) + spoolGain,
         };
         feedback = {
-          text: `+${spoolGain} ${meta.label} ${spoolGain === 1 ? 'Spool' : 'Spools'}`,
+          text: `+1 ${meta.label} Spool`,
           color: meta.color,
         };
       } else {
@@ -1501,9 +1621,15 @@ export const useGameStore = create<GameStore>((set, get) => {
         return { action: 'none' };
       }
 
-      // Direct timestamp check so finished machines collect even on the exact frame they finish
+      // Direct timestamp check so finished/failed machines resolve even on the exact frame they finish
       if (isJobComplete(cell.job)) {
         const res = get().collectMachine(row, col);
+        if (res.status === 'cleared_failure') {
+          return {
+            action: 'cleared_failure',
+            feedback: { text: res.text ?? 'Cleared!', color: res.color ?? '#f87171' },
+          };
+        }
         if (res.status === 'storage_full') {
           get().selectMachine(row, col, 'upgrade');
           return {

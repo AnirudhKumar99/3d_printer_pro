@@ -17,9 +17,11 @@ export type FinishedInventory = Record<OrderId, number>;
 
 export interface RecyclerTechLevelConfig {
   level: number;
-  /** Cycle duration multiplier applied across all materials (e.g., 0.8 => 20% faster) */
+  /** Cycle duration multiplier applied across all materials (e.g., 0.85 => 15% faster) */
   cycleSpeedMultiplier: number;
-  /** Discrete spools produced per cycle across all materials */
+  /** Failure probability multiplier (1.0 => full base fail rate, 0.0 => perfect reliability) */
+  failMultiplier: number;
+  /** Locked to 1 Spool per cycle across all levels */
   spoolYield: number;
   upgradeCostCoins: number;
 }
@@ -27,6 +29,8 @@ export interface RecyclerTechLevelConfig {
 export interface PrinterLevelConfig {
   level: number;
   durationMultiplier: number;
+  /** Failure probability multiplier (1.0 => full base fail rate, 0.0 => perfect reliability) */
+  failMultiplier: number;
   /** Coin quality tip multiplier above 1.0 (e.g., 1.2 => +20% instant tip on print finish) */
   coinMultiplier: number;
   upgradeCostCoins: number;
@@ -55,6 +59,8 @@ export interface PrintOrderConfig {
   quickSellCoins: number;
   /** Optional custom PNG override path (e.g., '/icons/cable_clip.png') */
   iconUrl?: string;
+  /** Base probability (0..1) of a spaghetti print failure before printer reliability multiplier */
+  baseFailRate: number;
   accentColor: string;
   tagline: string;
 }
@@ -133,8 +139,12 @@ export const AUTO_SAVE_INTERVAL_MS = 3000;
 export const SIM_TICK_MS = 250;
 
 export const MAX_MACHINE_LEVEL = 5;
-export const MAX_RECYCLER_TECH_LEVEL = 5;
+export const MAX_RECYCLER_TECH_LEVEL = 4;
 export const PETG_UNLOCK_COST_GEMS = 15;
+
+/** First N extrusions and first N prints are guaranteed to succeed (onboarding fairness) */
+export const GUARANTEED_SAFE_EXTRUSIONS = 3;
+export const GUARANTEED_SAFE_PRINTS = 3;
 
 export const ACTIVE_MATERIALS: FilamentMaterial[] = ['pla', 'petg'];
 
@@ -158,6 +168,8 @@ export const MATERIAL_META: Record<
     color: string;
     hex: number;
     rawCost: number;
+    /** Base probability (0..1) of an extrusion clog failure before extruder reliability multiplier */
+    baseFailRate: number;
     /** Quick-sell payout for 1 Spool */
     sellCoins: number;
   }
@@ -167,6 +179,7 @@ export const MATERIAL_META: Record<
     color: '#38bdf8',
     hex: 0x14b8a6,
     rawCost: 0,
+    baseFailRate: 0.20,
     sellCoins: 10,
   },
   petg: {
@@ -174,6 +187,7 @@ export const MATERIAL_META: Record<
     color: '#c084fc',
     hex: 0xa855f7,
     rawCost: 2,
+    baseFailRate: 0.25,
     sellCoins: 25,
   },
 };
@@ -211,23 +225,22 @@ export const STARTING_STATE = {
 } as const;
 
 /**
- * Global Extruder Tech upgrades (applies to ALL Recyclers simultaneously across
- * PLA, PETG, and future ABS tiers). Speeds up cycle time and adds spool output at milestones.
+ * Global Extruder Tech upgrades (Lv.1 -> Lv.4, applies to ALL Recyclers simultaneously).
+ * Output is ALWAYS 1 Spool per cycle; upgrades strictly improve speed and reliability.
  */
 export const RECYCLER_TECH_LEVELS: RecyclerTechLevelConfig[] = [
-  { level: 1, cycleSpeedMultiplier: 1.0, spoolYield: 1, upgradeCostCoins: 0 },
-  { level: 2, cycleSpeedMultiplier: 0.85, spoolYield: 1, upgradeCostCoins: 60 },
-  { level: 3, cycleSpeedMultiplier: 0.80, spoolYield: 2, upgradeCostCoins: 150 },
-  { level: 4, cycleSpeedMultiplier: 0.65, spoolYield: 2, upgradeCostCoins: 300 },
-  { level: 5, cycleSpeedMultiplier: 0.60, spoolYield: 3, upgradeCostCoins: 550 },
+  { level: 1, cycleSpeedMultiplier: 1.0, failMultiplier: 1.0, spoolYield: 1, upgradeCostCoins: 0 },
+  { level: 2, cycleSpeedMultiplier: 0.85, failMultiplier: 0.6, spoolYield: 1, upgradeCostCoins: 60 },
+  { level: 3, cycleSpeedMultiplier: 0.70, failMultiplier: 0.3, spoolYield: 1, upgradeCostCoins: 150 },
+  { level: 4, cycleSpeedMultiplier: 0.55, failMultiplier: 0.0, spoolYield: 1, upgradeCostCoins: 300 },
 ];
 
 export const PRINTER_LEVELS: PrinterLevelConfig[] = [
-  { level: 1, durationMultiplier: 1.0, coinMultiplier: 1.0, upgradeCostCoins: 0 },
-  { level: 2, durationMultiplier: 0.85, coinMultiplier: 1.2, upgradeCostCoins: 100 },
-  { level: 3, durationMultiplier: 0.7225, coinMultiplier: 1.44, upgradeCostCoins: 220 },
-  { level: 4, durationMultiplier: 0.6141, coinMultiplier: 1.728, upgradeCostCoins: 400 },
-  { level: 5, durationMultiplier: 0.522, coinMultiplier: 2.0736, upgradeCostCoins: 680 },
+  { level: 1, durationMultiplier: 1.0, failMultiplier: 1.0, coinMultiplier: 1.0, upgradeCostCoins: 0 },
+  { level: 2, durationMultiplier: 0.85, failMultiplier: 0.6, coinMultiplier: 1.2, upgradeCostCoins: 100 },
+  { level: 3, durationMultiplier: 0.7225, failMultiplier: 0.3, coinMultiplier: 1.44, upgradeCostCoins: 220 },
+  { level: 4, durationMultiplier: 0.6141, failMultiplier: 0.0, coinMultiplier: 1.728, upgradeCostCoins: 400 },
+  { level: 5, durationMultiplier: 0.522, failMultiplier: 0.0, coinMultiplier: 2.0736, upgradeCostCoins: 680 },
 ];
 
 export const MACHINES: Record<MachineType, MachineConfig> = {
@@ -262,6 +275,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     minPrinterLevel: 1,
     rewardCoins: 35,
     quickSellCoins: 18,
+    baseFailRate: 0.067,
     accentColor: '#38bdf8',
     tagline: 'Quick desk staple',
   },
@@ -275,6 +289,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     minPrinterLevel: 1,
     rewardCoins: 80,
     quickSellCoins: 38,
+    baseFailRate: 0.10,
     accentColor: '#34d399',
     tagline: 'Faceted succulent pot',
   },
@@ -288,6 +303,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     minPrinterLevel: 1,
     rewardCoins: 175,
     quickSellCoins: 60,
+    baseFailRate: 0.125,
     accentColor: '#818cf8',
     tagline: 'High-margin bestseller',
   },
@@ -301,6 +317,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     minPrinterLevel: 2,
     rewardCoins: 115,
     quickSellCoins: 62,
+    baseFailRate: 0.15,
     accentColor: '#fbbf24',
     tagline: 'Heat-resistant PETG',
   },
@@ -314,6 +331,7 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     minPrinterLevel: 2,
     rewardCoins: 220,
     quickSellCoins: 100,
+    baseFailRate: 0.20,
     accentColor: '#fb7185',
     tagline: 'Tough FPV quad chassis',
   },
@@ -502,10 +520,35 @@ export function getRecyclerTechConfig(techLevel: number): RecyclerTechLevelConfi
 }
 
 export function getRecyclerYieldForTech(
-  techLevel: number,
+  _techLevel: number,
   _material: FutureFilamentMaterial = 'pla',
 ): number {
-  return getRecyclerTechConfig(techLevel).spoolYield;
+  return 1;
+}
+
+export function getFinalFailRate(baseFailRate: number, failMultiplier: number): number {
+  return Math.max(0, Math.min(1, baseFailRate * failMultiplier));
+}
+
+export function getRecyclerFailRate(techLevel: number, material: FilamentMaterial): number {
+  return getFinalFailRate(
+    MATERIAL_META[material].baseFailRate,
+    getRecyclerTechConfig(techLevel).failMultiplier,
+  );
+}
+
+export function getPrinterFailRate(printerLevel: number, order: PrintOrderConfig): number {
+  return getFinalFailRate(order.baseFailRate, getPrinterLevelConfig(printerLevel).failMultiplier);
+}
+
+export function formatFailPercent(rate: number): string {
+  return `${Math.round(Math.max(0, Math.min(1, rate)) * 100)}%`;
+}
+
+/** Returns percentage reduction in fail risk from current to next multiplier (e.g. 1.0 -> 0.6 => 40) */
+export function getReliabilityBoostPercent(curMult: number, nextMult: number): number {
+  if (curMult <= 0) return 0;
+  return Math.round((1 - nextMult / curMult) * 100);
 }
 
 export function getRecyclerCycleMsForTech(
@@ -514,6 +557,12 @@ export function getRecyclerCycleMsForTech(
 ): number {
   const cfg = getRecyclerTechConfig(techLevel);
   return Math.max(1000, Math.round(RECYCLER_CYCLE_MS[material] * cfg.cycleSpeedMultiplier));
+}
+
+/** Exact seconds label for static cycle speeds (e.g. 4250ms -> '4.25s', 5000ms -> '5s') */
+export function formatCycleSeconds(ms: number): string {
+  const sec = Math.round(ms / 10) / 100;
+  return `${Number.isInteger(sec) ? sec : Number(sec.toFixed(2))}s`;
 }
 
 export function getNextRecyclerTechCost(currentTechLevel: number): number | null {
