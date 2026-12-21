@@ -8,6 +8,15 @@ import {
 } from '../store/gameStore';
 import { CoinIcon, GemIcon, TrophyCubeIcon } from './Icons';
 
+function SendIcon({ className = 'w-4 h-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" className={className} aria-hidden="true">
+      <path d="M22 2 11 13" />
+      <path d="M22 2 15 22 11 13 2 9 22 2Z" />
+    </svg>
+  );
+}
+
 function isCompactViewport(): boolean {
   if (typeof window === 'undefined') return false;
   return window.innerWidth < 1024 || window.innerHeight <= 520;
@@ -211,35 +220,18 @@ export function OrderBoard() {
             return (
               <div
                 key={contract.id}
-                role={deliverable ? 'button' : undefined}
-                tabIndex={deliverable ? 0 : undefined}
-                onClick={deliverable ? () => deliverContract(idx) : undefined}
-                onKeyDown={
-                  deliverable
-                    ? (e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          deliverContract(idx);
-                        }
-                      }
-                    : undefined
-                }
-                title={deliverable ? 'Click to deliver order' : undefined}
                 className={`relative rounded-xl border p-2.5 flex flex-col gap-2 transition select-none ${
                   deliverable
-                    ? 'cursor-pointer bg-emerald-950/45 hover:bg-emerald-950/65 border-emerald-500/80 hover:border-emerald-400 shadow-[0_0_18px_rgba(16,185,129,0.18)] active:scale-[0.98]'
+                    ? 'bg-emerald-950/40 border-emerald-500/80 shadow-[0_0_18px_rgba(16,185,129,0.18)]'
                     : hasPetgItem
-                      ? 'cursor-default bg-purple-950/25 border-purple-500/45'
-                      : 'cursor-default bg-slate-800/85 border-slate-700/80'
+                      ? 'bg-purple-950/25 border-purple-500/45'
+                      : 'bg-slate-800/85 border-slate-700/80'
                 }`}
               >
                 {/* Top-Right Cancel Order Button */}
                 <button
                   type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    skipContract(idx);
-                  }}
+                  onClick={() => skipContract(idx)}
                   className="absolute top-1.5 right-1.5 w-5 h-5 rounded-md bg-rose-950/75 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/45 hover:border-rose-300 flex items-center justify-center text-[10px] font-black leading-none transition active:scale-90 z-10"
                   title="Cancel Order"
                   aria-label="Cancel Order"
@@ -247,25 +239,14 @@ export function OrderBoard() {
                   ✕
                 </button>
 
-                {/* Fixed-Width Customer Name + Ready Checkmark & Rewards */}
+                {/* Fixed-Width Customer Name & Rewards */}
                 <div className="flex items-start justify-between gap-1.5 pr-6">
                   <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-1 min-w-0">
-                      <span
-                        title={contract.customer}
-                        className="block max-w-[112px] overflow-hidden text-ellipsis whitespace-nowrap text-[11px] font-extrabold text-slate-100 leading-tight"
-                      >
-                        {contract.customer}
-                      </span>
-                      {deliverable && (
-                        <span
-                          className="inline-flex items-center justify-center w-3.5 h-3.5 rounded-full bg-emerald-500 text-slate-950 text-[9px] font-black leading-none shrink-0"
-                          title="Ready to deliver"
-                          aria-label="Ready to deliver"
-                        >
-                          ✓
-                        </span>
-                      )}
+                    <div
+                      title={contract.customer}
+                      className="max-w-[116px] overflow-hidden text-ellipsis whitespace-nowrap text-[11px] font-extrabold text-slate-100 leading-tight"
+                    >
+                      {contract.customer}
                     </div>
                     {hasPetgItem && (
                       <span className="inline-block mt-0.5 text-[8px] font-extrabold uppercase tracking-wider px-1 py-0.2 rounded bg-purple-500/25 text-purple-300 border border-purple-500/40">
@@ -283,42 +264,59 @@ export function OrderBoard() {
                   </div>
                 </div>
 
-                {/* Required Items — Icon-First 3-Col Tile Grid */}
-                <div className="grid grid-cols-3 gap-1.5">
-                  {contract.items.map((req) => {
-                    const cfg = PRINT_ORDER_MAP[req.orderId];
-                    const have = finishedInventory[req.orderId] ?? 0;
-                    const met = have >= req.qty;
-                    return (
-                      <div
-                        key={req.orderId}
-                        title={`${cfg.name} — ${have} / ${req.qty}`}
-                        aria-label={`${cfg.name}: ${have} of ${req.qty}`}
-                        className={`group relative aspect-square rounded-xl border flex items-center justify-center p-1 transition overflow-hidden ${
-                          met
-                            ? 'bg-emerald-950/55 border-emerald-500/75 shadow-[inset_0_0_12px_rgba(16,185,129,0.16)]'
-                            : 'bg-slate-900/80 border-slate-700/80 hover:border-slate-500/90'
-                        }`}
-                      >
-                        <ItemIcon itemId={req.orderId} />
-                        <span
-                          className={`absolute bottom-1 right-1 px-1 py-0.5 rounded-md text-[9px] leading-none font-extrabold tabular-nums border z-20 ${
+                {/* Required Items (3-col icon tiles) + Dedicated Send Button */}
+                <div className="flex items-stretch gap-1.5">
+                  <div className="flex-1 min-w-0 grid grid-cols-3 gap-1.5">
+                    {contract.items.map((req) => {
+                      const cfg = PRINT_ORDER_MAP[req.orderId];
+                      const have = finishedInventory[req.orderId] ?? 0;
+                      const met = have >= req.qty;
+                      return (
+                        <div
+                          key={req.orderId}
+                          title={`${cfg.name} — ${have} / ${req.qty}`}
+                          aria-label={`${cfg.name}: ${have} of ${req.qty}`}
+                          className={`group relative aspect-square rounded-xl border flex items-center justify-center p-1 transition overflow-hidden ${
                             met
-                              ? 'bg-emerald-500/95 text-slate-950 border-emerald-300/80'
-                              : 'bg-slate-950/90 text-slate-200 border-slate-700/90'
+                              ? 'bg-emerald-950/55 border-emerald-500/75 shadow-[inset_0_0_12px_rgba(16,185,129,0.16)]'
+                              : 'bg-slate-900/80 border-slate-700/80 hover:border-slate-500/90'
                           }`}
                         >
-                          {Math.min(have, req.qty)}/{req.qty}
-                        </span>
-                        {/* Hover name popup directly on the card image */}
-                        <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute inset-0 rounded-[11px] bg-slate-950/88 backdrop-blur-[2px] flex items-center justify-center p-1 pb-4 text-center z-10">
-                          <span className="text-[9px] font-extrabold leading-tight text-white">
-                            {cfg.name}
+                          <ItemIcon itemId={req.orderId} />
+                          <span
+                            className={`absolute bottom-1 right-1 px-1 py-0.5 rounded-md text-[9px] leading-none font-extrabold tabular-nums border z-20 ${
+                              met
+                                ? 'bg-emerald-500/95 text-slate-950 border-emerald-300/80'
+                                : 'bg-slate-950/90 text-slate-200 border-slate-700/90'
+                            }`}
+                          >
+                            {Math.min(have, req.qty)}/{req.qty}
                           </span>
+                          {/* Hover name popup directly on the card image */}
+                          <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute inset-0 rounded-[11px] bg-slate-950/88 backdrop-blur-[2px] flex items-center justify-center p-1 pb-4 text-center z-10">
+                            <span className="text-[9px] font-extrabold leading-tight text-white">
+                              {cfg.name}
+                            </span>
+                          </div>
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
+
+                  <button
+                    type="button"
+                    disabled={!deliverable}
+                    onClick={() => deliverContract(idx)}
+                    title={deliverable ? 'Deliver Order' : 'Order in progress'}
+                    aria-label={deliverable ? 'Deliver Order' : 'Order in progress'}
+                    className={`w-8 sm:w-9 shrink-0 rounded-xl border flex items-center justify-center transition ${
+                      deliverable
+                        ? 'cursor-pointer bg-emerald-500 hover:bg-emerald-400 text-white border-emerald-300/85 shadow-md shadow-emerald-500/25 active:scale-95'
+                        : 'cursor-not-allowed bg-slate-900/75 text-slate-600 border-slate-700/60 opacity-75'
+                    }`}
+                  >
+                    <SendIcon className="w-4 h-4" />
+                  </button>
                 </div>
               </div>
             );
