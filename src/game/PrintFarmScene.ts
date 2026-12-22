@@ -25,6 +25,7 @@ import {
   type MachineEntity,
   type MachineStatus,
 } from '../store/gameStore';
+import { soundEngine } from '../audio/soundEngine';
 import {
   notifyCameraListeners,
   registerCameraControls,
@@ -38,6 +39,7 @@ const MAX_CAMERA_ZOOM = 2.2;
 const CAMERA_ZOOM_STEP = 0.25;
 const PINCH_COOLDOWN_MS = 160;
 const PAN_DEADZONE_PX = 8;
+const SWEEP_COMBO_WINDOW_MS = 600;
 
 interface MachineVisual {
   id: string;
@@ -58,6 +60,7 @@ interface MachineVisual {
   failBubbleRing: Phaser.GameObjects.Graphics;
   failXBadge: Phaser.GameObjects.Graphics;
   spaghettiGfx: Phaser.GameObjects.Graphics;
+  workingGfx: Phaser.GameObjects.Graphics;
   lastSmokeAt: number;
   currentPickupTex: string;
   humTween: Phaser.Tweens.Tween | null;
@@ -132,6 +135,8 @@ export class PrintFarmScene extends Phaser.Scene {
   private sweepBlockedFullIds = new Set<string>();
   private sweepTrail: { x: number; y: number; at: number }[] = [];
   private sweepTrailGraphics!: Phaser.GameObjects.Graphics;
+  private sweepComboIndex = 0;
+  private lastSweepPopAt = 0;
 
   constructor() {
     super('PrintFarmScene');
@@ -1201,6 +1206,7 @@ export class PrintFarmScene extends Phaser.Scene {
       if (res.status === 'collected') {
         usedNow += yieldAmt;
         this.sweepCollectedAny = true;
+        this.playSweepPop();
         const tint =
           visual.type === 'recycler'
             ? visual.currentPickupTex === TEXTURE_KEYS.spoolPetg
@@ -1238,6 +1244,17 @@ export class PrintFarmScene extends Phaser.Scene {
     this.sweepTrailGraphics.strokeCircle(head.x, head.y, 13 * Math.max(0.85, this.gridScale));
   }
 
+  private playSweepPop(): void {
+    const now = Date.now();
+    if (now - this.lastSweepPopAt <= SWEEP_COMBO_WINDOW_MS) {
+      this.sweepComboIndex += 1;
+    } else {
+      this.sweepComboIndex = 0;
+    }
+    this.lastSweepPopAt = now;
+    soundEngine.play('sweepPop', { comboIndex: this.sweepComboIndex });
+  }
+
   private onPickupPressed(machineId: string): void {
     const store = useGameStore.getState();
     const res = store.collectMachineById(machineId);
@@ -1246,6 +1263,7 @@ export class PrintFarmScene extends Phaser.Scene {
 
     if (res.status === 'collected') {
       this.sweepCollectedAny = true;
+      this.playSweepPop();
       const tint =
         visual.type === 'recycler'
           ? visual.currentPickupTex === TEXTURE_KEYS.spoolPetg
@@ -1281,6 +1299,7 @@ export class PrintFarmScene extends Phaser.Scene {
         const rect = this.game.canvas.getBoundingClientRect();
         const cssX = (viewX / this.scale.width) * rect.width;
         const cssY = (viewY / this.scale.height) * rect.height;
+        soundEngine.play('uiClick');
         store.selectFrontierTile(row, col, cssX, cssY);
       } else {
         store.closeFrontierConfirm();
@@ -1293,6 +1312,7 @@ export class PrintFarmScene extends Phaser.Scene {
     const cell = useGameStore.getState().grid[row][col];
 
     if (result.action === 'collected' && cell) {
+      this.playSweepPop();
       this.spawnBurst(row, col, cell.type === 'recycler' ? 0x38bdf8 : 0xfbbf24);
       this.popMachineBounce(cell.id);
     } else if (result.action === 'cleared_failure' && cell) {
@@ -1303,10 +1323,13 @@ export class PrintFarmScene extends Phaser.Scene {
     } else if (result.action === 'started_recycle' && cell) {
       this.popMachineBounce(cell.id);
     } else if (result.action === 'placed' && cell) {
+      soundEngine.play('bagDrop');
       this.spawnBurst(row, col, 0x34d399);
     } else if (result.action === 'moved' && cell) {
+      soundEngine.play('uiClick');
       this.spawnBurst(row, col, 0x38bdf8);
     } else if (result.action === 'selected_machine' && cell) {
+      soundEngine.play('uiClick');
       this.popMachineBounce(cell.id);
     } else if (result.action === 'busy' && cell) {
       this.popMachineBounce(cell.id, 1.05);
@@ -1474,6 +1497,10 @@ export class PrintFarmScene extends Phaser.Scene {
     spaghettiGfx.setDepth(108 + entity.row + entity.col);
     spaghettiGfx.setVisible(false);
 
+    const workingGfx = this.add.graphics();
+    workingGfx.setDepth(109 + entity.row + entity.col);
+    workingGfx.setVisible(false);
+
     const pickupGlow = this.add.ellipse(
       0,
       0,
@@ -1560,6 +1587,7 @@ export class PrintFarmScene extends Phaser.Scene {
       failBubbleRing,
       failXBadge,
       spaghettiGfx,
+      workingGfx,
       lastSmokeAt: 0,
       currentPickupTex: pickupKey,
       humTween: null,
@@ -1631,6 +1659,7 @@ export class PrintFarmScene extends Phaser.Scene {
     v.barText.setDepth(112 + d);
     v.statusDot.setDepth(115 + d);
     v.spaghettiGfx.setDepth(108 + d);
+    v.workingGfx.setDepth(109 + d);
     v.pickupGlow.setDepth(999 + d);
     v.failBubbleRing.setDepth(1000 + d);
     v.pickup.setDepth(1000 + d);
@@ -1714,6 +1743,7 @@ export class PrintFarmScene extends Phaser.Scene {
     v.failBubbleRing.destroy();
     v.failXBadge.destroy();
     v.spaghettiGfx.destroy();
+    v.workingGfx.destroy();
   }
 
   private popMachineBounce(id: string, strength = 1.09): void {
@@ -1867,6 +1897,7 @@ export class PrintFarmScene extends Phaser.Scene {
         v.failBubbleRing.setVisible(false);
         v.failXBadge.setVisible(false);
         v.spaghettiGfx.setVisible(false);
+        v.workingGfx.setVisible(false);
         v.fullTag.setVisible(false);
         v.pickup.setAlpha(1);
         v.pickup.clearTint();
@@ -1888,6 +1919,7 @@ export class PrintFarmScene extends Phaser.Scene {
         v.failBubbleRing.setVisible(false);
         v.failXBadge.setVisible(false);
         v.spaghettiGfx.setVisible(false);
+        v.workingGfx.setVisible(true);
         v.fullTag.setVisible(false);
         v.pickup.setAlpha(1);
         v.pickup.clearTint();
@@ -1908,6 +1940,7 @@ export class PrintFarmScene extends Phaser.Scene {
         v.barBg.setVisible(false);
         v.barFill.setVisible(false);
         v.barText.setVisible(false);
+        v.workingGfx.setVisible(false);
         v.fullTag.setVisible(false);
 
         const basePickupY = pos.y - headOffsetY - 14 * this.gridScale;
@@ -1963,6 +1996,7 @@ export class PrintFarmScene extends Phaser.Scene {
         v.failBubbleRing.setVisible(false);
         v.failXBadge.setVisible(false);
         v.spaghettiGfx.setVisible(false);
+        v.workingGfx.setVisible(false);
         v.pickup.setAlpha(1);
         v.pickup.clearTint();
         v.pickup.setVisible(true);
@@ -2042,6 +2076,71 @@ export class PrintFarmScene extends Phaser.Scene {
       v.barText.setPosition(pos.x, by - 4 * s);
       v.barText.setScale(0.55 * s);
       v.barText.setText(formatDurationCompact(remaining));
+
+      this.drawWorkingAnimation(v, entity, now);
+    }
+  }
+
+  private drawWorkingAnimation(v: MachineVisual, entity: MachineEntity, now: number): void {
+    const s = this.gridScale;
+    const pos = this.isoToScreen(entity.row, entity.col);
+    const mat: FilamentMaterial = entity.job?.material === 'petg' ? 'petg' : 'pla';
+    const phase = (entity.row * 3 + entity.col * 7) * 0.65;
+    const gfx = v.workingGfx;
+    gfx.clear();
+
+    if (entity.type === 'printer') {
+      // Smooth oscillating nozzle carriage along the gantry rail + glowing hotend bead
+      const sweep = Math.sin(now * 0.0085 + phase);
+      const railY = pos.y - 45.5 * s;
+      const headX = pos.x + sweep * 14 * s;
+      const bedGlowY = pos.y - 19 * s;
+      const filamentColor = mat === 'petg' ? 0xc084fc : 0x38bdf8;
+      const ledPulse = 0.55 + 0.45 * Math.sin(now * 0.012 + phase);
+
+      // Moving print-head carriage block
+      gfx.fillStyle(0xf97316, 1);
+      gfx.fillRoundedRect(headX - 5.5 * s, railY - 5 * s, 11 * s, 8.5 * s, Math.max(1, 2 * s));
+      gfx.fillStyle(0x1e293b, 0.9);
+      gfx.fillRect(headX - 3 * s, railY - 2.5 * s, 6 * s, 3 * s);
+      // Glowing nozzle tip
+      gfx.fillStyle(0xfbbf24, 0.95);
+      gfx.fillTriangle(
+        headX - 2.5 * s,
+        railY + 3.5 * s,
+        headX + 2.5 * s,
+        railY + 3.5 * s,
+        headX,
+        railY + 8.5 * s,
+      );
+      // Molten bead glow on build plate
+      gfx.fillStyle(filamentColor, 0.3 + 0.4 * ledPulse);
+      gfx.fillCircle(headX * 0.65 + pos.x * 0.35, bedGlowY, 4.8 * s);
+      gfx.fillStyle(0xfef9c3, 0.55 + 0.35 * ledPulse);
+      gfx.fillCircle(headX * 0.65 + pos.x * 0.35, bedGlowY, 2.0 * s);
+    } else {
+      // Active Extruder: spinning intake indicator ring + pulsing front status LED
+      const accentHex = mat === 'petg' ? 0xc084fc : 0x2dd4bf;
+      const hopperY = pos.y - 50 * s;
+      const angle = now * 0.006 + phase;
+      const ringR = 11 * s;
+      const pulse = 0.5 + 0.5 * Math.sin(now * 0.014 + phase);
+
+      gfx.lineStyle(Math.max(1, 2.2 * s), accentHex, 0.85);
+      gfx.beginPath();
+      gfx.arc(pos.x, hopperY, ringR, angle, angle + Math.PI * 1.15, false);
+      gfx.strokePath();
+
+      gfx.lineStyle(Math.max(1, 1.8 * s), 0xf8fafc, 0.55);
+      gfx.beginPath();
+      gfx.arc(pos.x, hopperY, ringR * 0.62, -angle * 1.3, -angle * 1.3 + Math.PI * 0.8, false);
+      gfx.strokePath();
+
+      // Pulsing active front panel LED
+      gfx.fillStyle(accentHex, 0.35 + 0.55 * pulse);
+      gfx.fillCircle(pos.x - 19 * s, pos.y - 17 * s, 4.2 * s);
+      gfx.fillStyle(0xf8fafc, 0.65 + 0.35 * pulse);
+      gfx.fillCircle(pos.x - 19 * s, pos.y - 17 * s, 1.8 * s);
     }
   }
 

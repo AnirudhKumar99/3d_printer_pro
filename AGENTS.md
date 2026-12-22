@@ -25,6 +25,7 @@ Guide for AI coding agents and contributors working in this repository.
 - **Key Files:**
   - `src/config/gameConfig.ts` — Data-driven constants, grid dimensions, machine definitions, global Extruder Tech scaling, printer upgrade curves, rack scaling, contract templates, and print orders.
   - `src/store/gameStore.ts` — Decoupled Zustand simulation store (zero Phaser imports), timestamp-driven job helpers, global `recyclerTechLevel`, contract cooldown logic, safe `localStorage` persistence & schema migration.
+  - `src/audio/soundBank.ts` & `src/audio/soundEngine.ts` — Centralized procedural Web Audio synth bank (`SOUND_BANK`) and singleton controller (`soundEngine`) with iOS-safe lazy `AudioContext` unlock, `localStorage` mute persistence, limiter compression, and combo-pitch scaling.
   - `src/game/textures.ts` — SVG-First 3x-oversampled sprite preloader (`preloadSvgTextures`) loading all floor tiles, machines, product pickups, spools, bags, particles, and locked-tile clutter SVGs from `src/assets/sprites/*.svg` via `this.load.svg(...)`.
   - `src/game/gridBridge.ts` — Lightweight zero-Phaser-import coordinate bridge allowing React drag-and-sweep gestures to query Phaser's camera-aware `screenToGrid(worldX, worldY)`.
   - `src/game/PrintFarmScene.ts` — Phaser 3 isometric rendering layer, depth sorting, dual collection hitboxes (elevated floating pickup icons at `depth = 1000 + row + col` with padded hit areas + base floor-plane `screenToGrid` picking), hover reticle, PLA/PETG tinted progress bars & spools, printer level badges, floating feedback pops, and particle bursts.
@@ -54,6 +55,11 @@ Guide for AI coding agents and contributors working in this repository.
 - **SVG-First Mandate:** Always create and use clean, scalable **SVG** assets first for all new items, materials, UI icons, status badges, machine sprites, and map clutter props.
 - **No Raster / Emoji Fallbacks Without Approval:** Do not use `.png`/`.jpg`/`.webp` images, Unicode emojis, or crude procedural `Graphics` placeholder shapes for game items or props unless explicitly requested by the user.
 - **Phaser Zoom Crispness:** When loading SVGs into Phaser (`this.load.svg`), load them with sufficient scale/dimensions (`TEX_SCALE = 3`, covering up to `maxZoom = 2.2`) so they remain crisp at maximum camera zoom, and share visual definitions with `ItemIcon` wherever applicable.
+
+### Audio & SFX Policy (Reusable Sound Bank)
+- **Centralized Sound Storage:** All game SFX must be defined in `src/audio/soundBank.ts` and triggered exclusively through `soundEngine.play(soundId, options)` in `src/audio/soundEngine.ts`.
+- **No Ad-Hoc Audio Code:** Never instantiate `AudioContext`, oscillators, or `<audio>` tags directly inside React components, Zustand stores, or Phaser scenes.
+- **Reuse First:** When adding new features (e.g., CAD Workstation, VIP orders, story beats), reuse existing `SoundId` entries where appropriate or register new procedural presets in `soundBank.ts` so every new interaction ships with cohesive audio and respects the global Mute state.
 
 ## 5. Roadmap Status
 - **Sprint 1 — MVP (Completed):** 5×5 isometric garage grid, procedural low-poly sprites (runtime + stored SVG/PNG), Recyclers, Basic 3D Printers, 3 print orders, Build Mode, Quick Sell, `localStorage` auto-save, 16:9 landscape layout.

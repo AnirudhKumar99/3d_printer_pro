@@ -11,8 +11,9 @@ import {
   getUsedStorage,
   getXpForNextLevel,
 } from '../config/gameConfig';
+import { soundEngine } from '../audio/soundEngine';
 import { useGameStore } from '../store/gameStore';
-import { BoltIcon, CoinIcon, GemIcon, StarIcon } from './Icons';
+import { BoltIcon, CoinIcon, GemIcon, SoundOffIcon, SoundOnIcon, StarIcon } from './Icons';
 
 function StorageBoxIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
@@ -72,6 +73,11 @@ export function TopHud() {
   const [isFullscreen, setIsFullscreen] = useState(
     () => typeof document !== 'undefined' && Boolean(document.fullscreenElement),
   );
+  const [isMuted, setIsMuted] = useState(() => soundEngine.isMuted());
+
+  useEffect(() => {
+    return soundEngine.subscribeMute(setIsMuted);
+  }, []);
 
   useEffect(() => {
     const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
@@ -81,6 +87,7 @@ export function TopHud() {
 
   useEffect(() => {
     if (!recentLevelUp) return;
+    soundEngine.play('levelUp');
     const t = window.setTimeout(() => dismissLevelUp(), 3500);
     return () => window.clearTimeout(t);
   }, [recentLevelUp, dismissLevelUp]);
@@ -278,8 +285,27 @@ export function TopHud() {
           )}
       </div>
 
-      {/* Right Controls: Fullscreen + Reset */}
+      {/* Right Controls: Mute + Fullscreen + Reset */}
       <div className="pointer-events-auto flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => soundEngine.toggleMute()}
+          className={`hud-pill shrink-0 flex items-center justify-center active:scale-95 bg-slate-900/75 border rounded-full p-1.5 transition ${
+            isMuted
+              ? 'text-slate-500 hover:text-slate-300 border-slate-700/70'
+              : 'text-emerald-300 hover:text-emerald-200 border-emerald-500/40'
+          }`}
+          title={isMuted ? 'Unmute sound effects' : 'Mute sound effects'}
+          aria-label={isMuted ? 'Unmute sound effects' : 'Mute sound effects'}
+          aria-pressed={isMuted}
+        >
+          {isMuted ? (
+            <SoundOffIcon className="w-3.5 h-3.5" />
+          ) : (
+            <SoundOnIcon className="w-3.5 h-3.5" />
+          )}
+        </button>
+
         <button
           type="button"
           onClick={handleToggleFullscreen}
