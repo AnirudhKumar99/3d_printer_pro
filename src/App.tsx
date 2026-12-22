@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { startAmbientWorkshop } from './audio/ambientWorkshop';
 import { AUTO_SAVE_INTERVAL_MS, SIM_TICK_MS } from './config/gameConfig';
 import { PhaserGame } from './game/PhaserGame';
 import { BottomBar } from './components/BottomBar';
@@ -23,10 +24,11 @@ export function App() {
   const closeBuildCatalog = useGameStore((s) => s.closeBuildCatalog);
   const closeFrontierConfirm = useGameStore((s) => s.closeFrontierConfirm);
 
-  // Auto-save periodically, tick contract cooldowns & failure resolution, handle Escape
+  // Auto-save periodically, tick contract cooldowns & failure resolution, start ambient workshop audio, handle Escape
   useEffect(() => {
     resolveCompletedJobs();
     processContractCooldowns();
+    const stopAmbient = startAmbientWorkshop();
 
     const saveId = window.setInterval(() => {
       saveGame();
@@ -62,6 +64,7 @@ export function App() {
     document.addEventListener('visibilitychange', handleVisibility);
 
     return () => {
+      stopAmbient();
       window.clearInterval(saveId);
       window.clearInterval(simId);
       window.removeEventListener('beforeunload', saveGame);
