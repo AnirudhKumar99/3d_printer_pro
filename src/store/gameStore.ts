@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { soundEngine } from '../audio/soundEngine';
 import {
   CONTRACT_SKIP_COOLDOWN_MS,
   CONTRACT_SLOT_COUNT,
@@ -899,6 +900,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           const usedPower = getUsedPower(state.grid);
           const maxPower = getMaxPowerForLevel(state.level);
           if (state.coins < cfg.costCoins || usedPower + cfg.powerDraw > maxPower) {
+            soundEngine.play('errorBuzz');
             return { buildMode: null };
           }
         }
@@ -1099,6 +1101,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         activeContracts: nextContracts,
         lastSavedAt: savedAt,
       });
+      soundEngine.play('orderDeliver');
       return true;
     },
 
@@ -1273,6 +1276,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           '#f87171',
         );
         set({ pendingFeedback });
+        soundEngine.play('errorBuzz');
         return { success: false };
       }
 
@@ -1360,6 +1364,10 @@ export const useGameStore = create<GameStore>((set, get) => {
         pendingFeedback,
         lastSavedAt: savedAt,
       });
+      soundEngine.play('tileClear');
+      if (reward.kind !== 'none') {
+        soundEngine.play('lootFound');
+      }
       return { success: true, reward };
     },
 
@@ -1496,6 +1504,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const usedPower = getUsedPower(state.grid);
       const maxPower = getMaxPowerForLevel(state.level);
       if (state.coins < cfg.costCoins) {
+        soundEngine.play('errorBuzz');
         set({ buildMode: null });
         return false;
       }
@@ -1508,6 +1517,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           `Needs Lv.${reqLevel} Power!`,
           '#fbbf24',
         );
+        soundEngine.play('errorBuzz');
         set({ buildMode: null, pendingFeedback });
         return false;
       }
@@ -1573,6 +1583,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const meta = MATERIAL_META[material];
       if (meta.rawCost > 0 && state.coins < meta.rawCost) {
         if (!silent) {
+          soundEngine.play('errorBuzz');
           set({
             pendingFeedback: queueFeedback(
               state.pendingFeedback,
@@ -1621,6 +1632,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         pendingFeedback,
         lastSavedAt: savedAt,
       });
+      soundEngine.play('bagDrop');
       return true;
     },
 
@@ -1636,8 +1648,14 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (order.material === 'petg' && !state.petgUnlocked) return false;
 
       const printerLevel = clampMachineLevel(cell.level);
-      if (printerLevel < order.minPrinterLevel) return false;
-      if ((state.filament[order.material] ?? 0) < order.filamentCost) return false;
+      if (printerLevel < order.minPrinterLevel) {
+        soundEngine.play('errorBuzz');
+        return false;
+      }
+      if ((state.filament[order.material] ?? 0) < order.filamentCost) {
+        soundEngine.play('errorBuzz');
+        return false;
+      }
 
       const scaled = getOrderStatsForLevel(order, printerLevel);
       const nextGrid = cloneGrid(state.grid);
@@ -1678,12 +1696,14 @@ export const useGameStore = create<GameStore>((set, get) => {
         pendingFeedback,
         lastSavedAt: savedAt,
       });
+      soundEngine.play('bagDrop');
       return true;
     },
 
     resolveCompletedJobs: (now = Date.now()) => {
       const state = get();
       let changed = false;
+      let anyFailed = false;
       let nextExtrusions = state.totalExtrusions;
       let nextPrints = state.totalPrints;
       let nextGrid: GridCell[][] | null = null;
@@ -1727,6 +1747,7 @@ export const useGameStore = create<GameStore>((set, get) => {
               outcome: failed ? 'failed' : 'success',
             },
           };
+          if (failed) anyFailed = true;
           changed = true;
         }
       }
@@ -1745,6 +1766,9 @@ export const useGameStore = create<GameStore>((set, get) => {
         totalPrints: nextPrints,
         lastSavedAt: savedAt,
       });
+      if (anyFailed) {
+        soundEngine.play('machineFail');
+      }
       return true;
     },
 
@@ -1782,6 +1806,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           pendingFeedback,
           lastSavedAt: savedAt,
         });
+        soundEngine.play('uiClick');
         return { status: 'cleared_failure', collected: false, text, color };
       }
 
@@ -1803,6 +1828,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         if (usedNow + spoolGain > state.maxStorage) {
           const msg = `Storage Full! (${usedNow}/${state.maxStorage})`;
           const pendingFeedback = queueFeedback(state.pendingFeedback, row, col, msg, '#f87171');
+          soundEngine.play('errorBuzz');
           set({ pendingFeedback, storagePulseAt: Date.now() });
           return {
             status: 'storage_full',
@@ -1828,6 +1854,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         if (usedNow + 1 > state.maxStorage) {
           const msg = `Storage Full! (${usedNow}/${state.maxStorage})`;
           const pendingFeedback = queueFeedback(state.pendingFeedback, row, col, msg, '#f87171');
+          soundEngine.play('errorBuzz');
           set({ pendingFeedback, storagePulseAt: Date.now() });
           return {
             status: 'storage_full',
