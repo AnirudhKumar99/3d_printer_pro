@@ -6,7 +6,7 @@ import {
   formatDurationCompact,
   useGameStore,
 } from '../store/gameStore';
-import { CoinIcon, GemIcon, TrophyCubeIcon } from './Icons';
+import { CloseXIcon, CoinIcon, GemIcon, TrophyCubeIcon } from './Icons';
 
 function SendIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
@@ -232,11 +232,11 @@ export function OrderBoard() {
                 <button
                   type="button"
                   onClick={() => skipContract(idx)}
-                  className="absolute top-1.5 right-1.5 w-5 h-5 rounded-md bg-rose-950/75 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/45 hover:border-rose-300 flex items-center justify-center text-[10px] font-black leading-none transition active:scale-90 z-10"
+                  className="absolute top-1.5 right-1.5 w-5 h-5 rounded-md bg-rose-950/75 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/45 hover:border-rose-300 flex items-center justify-center transition active:scale-90 z-10"
                   title="Cancel Order"
                   aria-label="Cancel Order"
                 >
-                  ✕
+                  <CloseXIcon className="w-3 h-3" />
                 </button>
 
                 {/* Fixed-Width Customer Name & Rewards */}

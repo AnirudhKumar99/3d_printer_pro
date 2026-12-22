@@ -63,8 +63,6 @@ export interface PrintOrderConfig {
   rewardCoins: number;
   /** Lower-value quick-sell price for clearing excess stock (contracts pay much more) */
   quickSellCoins: number;
-  /** Optional custom PNG override path (e.g., '/icons/cable_clip.png') */
-  iconUrl?: string;
   /** Base probability (0..1) of a spaghetti print failure before printer reliability multiplier */
   baseFailRate: number;
   accentColor: string;

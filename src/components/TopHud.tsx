@@ -12,15 +12,7 @@ import {
   getXpForNextLevel,
 } from '../config/gameConfig';
 import { useGameStore } from '../store/gameStore';
-import { CoinIcon, GemIcon } from './Icons';
-
-function BoltIcon({ className = 'w-3.5 h-3.5' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
-      <path d="M13 2 4 14h6l-1 8 11-13h-6l-1-7Z" />
-    </svg>
-  );
-}
+import { BoltIcon, CoinIcon, GemIcon, StarIcon } from './Icons';
 
 function StorageBoxIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
@@ -317,14 +309,20 @@ export function TopHud() {
             aria-live="polite"
             className="pointer-events-auto flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-gradient-to-r from-indigo-950/95 via-slate-900/95 to-emerald-950/95 border border-emerald-400/70 shadow-[0_10px_30px_rgba(16,185,129,0.28)] backdrop-blur-md text-xs font-extrabold whitespace-nowrap"
           >
-            <span className="text-amber-300">★ Level {recentLevelUp.level} Reached!</span>
+            <span className="inline-flex items-center gap-1 text-amber-300">
+              <StarIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>Level {recentLevelUp.level} Reached!</span>
+            </span>
             <span className="text-amber-200 tabular-nums">+{recentLevelUp.bonusCoins}c</span>
             <span className="text-slate-500">·</span>
             <span className="inline-flex items-center gap-0.5 text-cyan-300 tabular-nums">
               +{recentLevelUp.bonusGems} Gems
             </span>
             <span className="text-slate-500">·</span>
-            <span className="text-amber-300">⚡ Breaker Upgraded!</span>
+            <span className="inline-flex items-center gap-0.5 text-amber-300">
+              <BoltIcon className="w-3.5 h-3.5 shrink-0" />
+              <span>Breaker Upgraded!</span>
+            </span>
             {recentLevelUp.milestone && (
               <>
                 <span className="text-slate-500 hidden sm:inline">·</span>

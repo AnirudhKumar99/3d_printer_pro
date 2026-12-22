@@ -31,7 +31,7 @@ import {
   registerClientToGrid,
   type CameraSnapshot,
 } from './gridBridge';
-import { generateProceduralTextures, TEX_SCALE, TEXTURE_KEYS } from './textures';
+import { preloadSvgTextures, TEX_SCALE, TEXTURE_KEYS } from './textures';
 
 const MIN_CAMERA_ZOOM = 0.5;
 const MAX_CAMERA_ZOOM = 2.2;
@@ -137,10 +137,13 @@ export class PrintFarmScene extends Phaser.Scene {
     super('PrintFarmScene');
   }
 
+  preload(): void {
+    preloadSvgTextures(this);
+  }
+
   create(): void {
     this.isDestroyed = false;
     this.input.addPointer(2);
-    generateProceduralTextures(this);
 
     this.backdrop = this.add.graphics().setDepth(-300).setScrollFactor(0);
     this.slabGraphics = this.add.graphics().setDepth(-200);
@@ -1495,8 +1498,11 @@ export class PrintFarmScene extends Phaser.Scene {
     const failXBadge = this.add.graphics();
     failXBadge.setDepth(1001 + entity.row + entity.col);
     failXBadge.setVisible(false);
-    // Generous circular hit area in texture coordinates (128x128 at 2x TEX_SCALE)
-    pickup.setInteractive(new Phaser.Geom.Circle(64, 64, 68), Phaser.Geom.Circle.Contains);
+    // Generous circular hit area in oversampled SVG texture coordinates (64x64 * TEX_SCALE)
+    pickup.setInteractive(
+      new Phaser.Geom.Circle(32 * TEX_SCALE, 32 * TEX_SCALE, 34 * TEX_SCALE),
+      Phaser.Geom.Circle.Contains,
+    );
     if (pickup.input) {
       pickup.input.cursor = 'pointer';
     }

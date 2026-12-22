@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Heavy flat desktop base -->
+  <polygon points="10,48 54,48 56,55 8,55" fill="#3730a3" />
+  <polygon points="10,48 34,48 34,55 8,55" fill="#4f46e5" />
+  <!-- Angled support spine -->
+  <polygon points="22,48 38,20 46,23 31,48" fill="#4338ca" />
+  <!-- Backrest cradle plate -->
+  <polygon points="24,10 44,10 34,45 14,45" fill="#6366f1" />
+  <polygon points="24,10 36,10 26,45 14,45" fill="#818cf8" />
+  <!-- Dark front phone screen silhouette / recess -->
+  <polygon points="26,14 40,14 32,40 18,40" fill="#0f172a" />
+  <polygon points="27,16 38,16 35,26 24,26" fill="#a5b4fc" fill-opacity="0.32" />
+  <!-- Charging cable pass-through notch -->
+  <rect x="21" y="38" width="8" height="7" rx="2" fill="#0f172a" />
+  <!-- Bottom lip ledge holding phone -->
+  <polygon points="11,42 36,42 38,48 13,48" fill="#a5b4fc" />
+  <!-- Specular edge -->
+  <line x1="24" y1="11" x2="43" y2="11" stroke="#e0e7ff" stroke-width="1.8" stroke-linecap="round" />
+</svg>

@@ -9,7 +9,7 @@ import {
   getUsedPower,
 } from '../config/gameConfig';
 import { useGameStore } from '../store/gameStore';
-import { CoinIcon, PrinterIcon, RecyclerIcon } from './Icons';
+import { BoltIcon, CoinIcon, PrinterIcon, RecyclerIcon } from './Icons';
 
 function CadWorkstationIcon({ className = 'w-10 h-10' }: { className?: string }) {
   return (
@@ -113,11 +113,14 @@ export function BuildCatalogDrawer() {
             Machines
           </span>
           <span
-            className={`text-[10px] font-extrabold tabular-nums ${
+            className={`inline-flex items-center gap-0.5 text-[10px] font-extrabold tabular-nums ${
               powerFull ? 'text-amber-300' : 'text-slate-400'
             }`}
           >
-            ⚡ {usedPower} / {maxPower}W
+            <BoltIcon className="w-3 h-3 shrink-0 text-amber-400" />
+            <span>
+              {usedPower} / {maxPower}W
+            </span>
           </span>
         </div>
 
@@ -184,7 +187,8 @@ export function BuildCatalogDrawer() {
                         : 'bg-slate-900/80 text-amber-300 border-slate-700/80'
                     }`}
                   >
-                    ⚡ {cfg.powerDraw}W
+                    <BoltIcon className="w-2.5 h-2.5 shrink-0 text-amber-400" />
+                    <span>{cfg.powerDraw}W</span>
                   </span>
 
                   {powerBlocked && (
