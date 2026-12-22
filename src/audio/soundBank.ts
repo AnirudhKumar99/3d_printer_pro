@@ -13,6 +13,7 @@ export type SoundId =
   | 'levelUp'
   | 'uiClick'
   | 'errorBuzz'
+  | 'tutorialStep'
   | 'ambientStepperChirp'
   | 'ambientSpoolClick'
   | 'ambientExtruderPurr'
@@ -339,6 +340,31 @@ export const SOUND_BANK: Record<SoundId, SoundPreset> = {
         duration: 0.1,
         gain: 0.48,
         attack: 0.006,
+      },
+    ],
+  },
+
+  /** Quiet warm two-note chime when a core tutorial step auto-advances */
+  tutorialStep: {
+    volume: 0.65,
+    steps: [
+      {
+        kind: 'tone',
+        type: 'sine',
+        startFreq: 587.33, // D5
+        delay: 0,
+        duration: 0.1,
+        gain: 0.36,
+        attack: 0.008,
+      },
+      {
+        kind: 'tone',
+        type: 'triangle',
+        startFreq: 880, // A5
+        delay: 0.075,
+        duration: 0.18,
+        gain: 0.34,
+        attack: 0.01,
       },
     ],
   },

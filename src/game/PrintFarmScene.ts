@@ -26,6 +26,7 @@ import {
   type MachineStatus,
 } from '../store/gameStore';
 import { soundEngine } from '../audio/soundEngine';
+import { CORE_TUTORIAL_STEPS } from '../config/tutorialConfig';
 import {
   notifyCameraListeners,
   registerCameraControls,
@@ -98,6 +99,7 @@ export class PrintFarmScene extends Phaser.Scene {
   private frontierGraphics!: Phaser.GameObjects.Graphics;
   private hoverDiamond!: Phaser.GameObjects.Graphics;
   private selectionDiamond!: Phaser.GameObjects.Graphics;
+  private tutorialRingGfx!: Phaser.GameObjects.Graphics;
 
   private machineVisuals = new Map<string, MachineVisual>();
   private spawnedFeedbackIds = new Set<number>();
@@ -155,6 +157,7 @@ export class PrintFarmScene extends Phaser.Scene {
     this.frontierGraphics = this.add.graphics().setDepth(-46);
     this.selectionDiamond = this.add.graphics().setDepth(-45);
     this.hoverDiamond = this.add.graphics().setDepth(-40);
+    this.tutorialRingGfx = this.add.graphics().setDepth(-35);
     this.sweepTrailGraphics = this.add.graphics().setDepth(1300);
 
     this.createFloorGrid();
@@ -2205,6 +2208,7 @@ export class PrintFarmScene extends Phaser.Scene {
     const now = Date.now();
     this.renderSweepTrail(now);
     const state = useGameStore.getState();
+    this.renderTutorialTargetHighlight(now, state);
     // Roll any newly completed jobs once on frame transition
     for (let r = 0; r < GRID_ROWS; r++) {
       let resolved = false;
@@ -2229,6 +2233,53 @@ export class PrintFarmScene extends Phaser.Scene {
         if (visual) {
           this.applyMachineState(visual, entity, now, storageFull);
         }
+      }
+    }
+  }
+
+  private renderTutorialTargetHighlight(
+    now: number,
+    state: ReturnType<typeof useGameStore.getState>,
+  ): void {
+    if (!this.tutorialRingGfx) return;
+    this.tutorialRingGfx.clear();
+    if (state.tutorialDismissed || state.tutorialCompleted) return;
+    const step = CORE_TUTORIAL_STEPS[state.tutorialStepIndex];
+    if (!step) return;
+
+    let targetType: MachineType | null = null;
+    let color = 0x22d3ee;
+    if (step.id === 'load_raw' || step.id === 'collect_spool') {
+      targetType = 'recycler';
+      color = 0x22d3ee;
+    } else if (step.id === 'start_print' || step.id === 'collect_print') {
+      targetType = 'printer';
+      color = 0xfbbf24;
+    }
+    if (!targetType) return;
+
+    const pulse = 0.5 + 0.5 * Math.sin(now * 0.0065);
+    const s = this.gridScale;
+    const hw = TILE_W * (0.48 + pulse * 0.06) * s;
+    const hh = TILE_H * (0.48 + pulse * 0.06) * s;
+    const alpha = 0.45 + pulse * 0.5;
+    const lineW = Math.max(1.8, (2.6 + pulse * 1.4) * s);
+
+    for (let r = 0; r < GRID_ROWS; r++) {
+      for (let c = 0; c < GRID_COLS; c++) {
+        const cell = state.grid[r]?.[c];
+        if (!cell || cell.type !== targetType) continue;
+        const pos = this.isoToScreen(r, c);
+        this.tutorialRingGfx.fillStyle(color, 0.1 + pulse * 0.12);
+        this.tutorialRingGfx.lineStyle(lineW, color, alpha);
+        this.tutorialRingGfx.beginPath();
+        this.tutorialRingGfx.moveTo(pos.x, pos.y - hh);
+        this.tutorialRingGfx.lineTo(pos.x + hw, pos.y);
+        this.tutorialRingGfx.lineTo(pos.x, pos.y + hh);
+        this.tutorialRingGfx.lineTo(pos.x - hw, pos.y);
+        this.tutorialRingGfx.closePath();
+        this.tutorialRingGfx.fillPath();
+        this.tutorialRingGfx.strokePath();
       }
     }
   }

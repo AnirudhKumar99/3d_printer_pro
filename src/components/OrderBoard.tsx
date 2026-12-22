@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { PRINT_ORDER_MAP, PRINT_ORDERS } from '../config/gameConfig';
+import { CORE_TUTORIAL_STEPS } from '../config/tutorialConfig';
 import { ItemIcon } from '../assets/itemIcons';
 import {
   canDeliverContract,
@@ -28,6 +29,12 @@ export function OrderBoard() {
   const petgUnlocked = useGameStore((s) => s.petgUnlocked);
   const deliverContract = useGameStore((s) => s.deliverContract);
   const skipContract = useGameStore((s) => s.skipContract);
+  const highlightDeliver = useGameStore(
+    (s) =>
+      !s.tutorialDismissed &&
+      !s.tutorialCompleted &&
+      CORE_TUTORIAL_STEPS[s.tutorialStepIndex]?.targetHint === 'deliver_order',
+  );
 
   const [isCompact, setIsCompact] = useState(isCompactViewport);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -311,7 +318,9 @@ export function OrderBoard() {
                     aria-label={deliverable ? 'Deliver Order' : 'Order in progress'}
                     className={`w-8 sm:w-9 shrink-0 rounded-xl border flex items-center justify-center transition ${
                       deliverable
-                        ? 'cursor-pointer bg-emerald-500 hover:bg-emerald-400 text-white border-emerald-300/85 shadow-md shadow-emerald-500/25 active:scale-95'
+                        ? highlightDeliver
+                          ? 'cursor-pointer bg-emerald-500 hover:bg-emerald-400 text-white border-amber-200 ring-2 ring-amber-300/95 animate-tutorial-ring shadow-md shadow-emerald-500/35 active:scale-95'
+                          : 'cursor-pointer bg-emerald-500 hover:bg-emerald-400 text-white border-emerald-300/85 shadow-md shadow-emerald-500/25 active:scale-95'
                         : 'cursor-not-allowed bg-slate-900/75 text-slate-600 border-slate-700/60 opacity-75'
                     }`}
                   >
