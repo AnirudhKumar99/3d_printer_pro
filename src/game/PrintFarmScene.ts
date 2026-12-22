@@ -11,6 +11,7 @@ import {
   isFrontierTile,
   isTileUnlocked,
   parseTileKey,
+  tileHasClutter,
   type FilamentMaterial,
   type MachineType,
   type OrderId,
@@ -24,8 +25,19 @@ import {
   type MachineEntity,
   type MachineStatus,
 } from '../store/gameStore';
-import { registerClientToGrid } from './gridBridge';
-import { generateProceduralTextures, TEX_SCALE, TEXTURE_KEYS } from './textures';
+import {
+  notifyCameraListeners,
+  registerCameraControls,
+  registerClientToGrid,
+  type CameraSnapshot,
+} from './gridBridge';
+import { preloadSvgTextures, TEX_SCALE, TEXTURE_KEYS } from './textures';
+
+const MIN_CAMERA_ZOOM = 0.5;
+const MAX_CAMERA_ZOOM = 2.2;
+const CAMERA_ZOOM_STEP = 0.25;
+const PINCH_COOLDOWN_MS = 160;
+const PAN_DEADZONE_PX = 8;
 
 interface MachineVisual {
   id: string;
@@ -88,13 +100,30 @@ export class PrintFarmScene extends Phaser.Scene {
   private spawnedFeedbackIds = new Set<number>();
   private unsubscribeStore: (() => void) | null = null;
   private unregisterGridBridge: (() => void) | null = null;
+  private unregisterCameraBridge: (() => void) | null = null;
+  private cameraTween: Phaser.Tweens.Tween | null = null;
+  private targetCameraZoom: number | null = null;
   private isDestroyed = false;
+
+  // Multi-touch pinch-to-zoom + midpoint pan state
+  private isPinching = false;
+  private pinchCooldownUntil = 0;
+  private suppressedPointerIds = new Set<number>();
+  private lastPinchDist = 0;
+  private lastPinchMidX = 0;
+  private lastPinchMidY = 0;
   private lastModeKey: string | null = null;
   private lastUnlockedTilesKey = '';
   private lastUnlockedSet = new Set<string>();
   private hoveredTile: { row: number; col: number } | null = null;
 
-  // Sweep-to-Collect state
+  // Single-finger / mouse pan & Sweep-to-Collect state
+  private pointerGestureMode: 'none' | 'pan' | 'sweep' = 'none';
+  private pointerDownScreenX = 0;
+  private pointerDownScreenY = 0;
+  private pointerPrevScreenX = 0;
+  private pointerPrevScreenY = 0;
+  private pointerDownMovedPastDeadzone = false;
   private sweepActive = false;
   private sweepStartX = 0;
   private sweepStartY = 0;
@@ -108,11 +137,15 @@ export class PrintFarmScene extends Phaser.Scene {
     super('PrintFarmScene');
   }
 
+  preload(): void {
+    preloadSvgTextures(this);
+  }
+
   create(): void {
     this.isDestroyed = false;
-    generateProceduralTextures(this);
+    this.input.addPointer(2);
 
-    this.backdrop = this.add.graphics().setDepth(-300);
+    this.backdrop = this.add.graphics().setDepth(-300).setScrollFactor(0);
     this.slabGraphics = this.add.graphics().setDepth(-200);
     this.frontierGraphics = this.add.graphics().setDepth(-46);
     this.selectionDiamond = this.add.graphics().setDepth(-45);
@@ -148,58 +181,184 @@ export class PrintFarmScene extends Phaser.Scene {
       return this.screenToGrid(worldPt.x, worldPt.y);
     });
 
+    this.unregisterCameraBridge = registerCameraControls({
+      zoomIn: () => this.stepCameraZoom(CAMERA_ZOOM_STEP),
+      zoomOut: () => this.stepCameraZoom(-CAMERA_ZOOM_STEP),
+      resetView: () => this.resetCameraView(),
+      getSnapshot: () => this.getCameraSnapshot(),
+    });
+
     // Sync initial store state
     this.syncFromStore();
     this.unsubscribeStore = useGameStore.subscribe(() => {
       this.syncFromStore();
     });
 
-    // Floor-plane isometric tile picking + Sweep-to-Collect click-and-drag harvesting
+    // Floor-plane isometric tile picking + Sweep-to-Collect + Drag-to-Pan + Multi-touch pinch isolation
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      const state = useGameStore.getState();
-      const worldPt = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
-      const coords = this.screenToGrid(worldPt.x, worldPt.y);
+      if (this.getActiveTouchPointers()) {
+        this.startOrUpdatePinch();
+        return;
+      }
+      if (this.isPinching || Date.now() < this.pinchCooldownUntil) {
+        this.cancelActivePointerGesture();
+        return;
+      }
+      // Fresh single-finger touch down clears any stale suppression on this pooled pointer ID
+      this.suppressedPointerIds.delete(pointer.id);
 
-      // Build Mode, Move Mode, and Bag Drag execute immediately on pointerdown
-      if (state.buildMode || state.movingMachineCoords || state.draggingMaterial) {
-        if (coords) {
-          this.onTilePressed(coords.row, coords.col);
-        }
+      // Ignore non-primary mouse buttons when mouse is used
+      if (pointer.button !== undefined && pointer.button !== 0 && !pointer.wasTouch) {
         return;
       }
 
-      // Start lightweight Sweep-to-Collect gesture
-      this.beginSweep(pointer.x, pointer.y, worldPt.x, worldPt.y);
+      const state = useGameStore.getState();
+      // Raw material bag drag takes priority over camera panning
+      if (state.draggingMaterial) {
+        this.cancelActivePointerGesture();
+        return;
+      }
+
+      const worldPt = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+      const coords = this.screenToGrid(worldPt.x, worldPt.y);
+
+      this.pointerDownScreenX = pointer.x;
+      this.pointerDownScreenY = pointer.y;
+      this.pointerPrevScreenX = pointer.x;
+      this.pointerPrevScreenY = pointer.y;
+      this.pointerDownMovedPastDeadzone = false;
+
+      // Sweep-to-Collect priority if pointerdown starts on a finished/failed machine or pickup
+      if (
+        !state.buildMode &&
+        !state.movingMachineCoords &&
+        this.isPointOnCollectibleMachine(worldPt.x, worldPt.y, coords)
+      ) {
+        this.pointerGestureMode = 'sweep';
+        this.beginSweep(pointer.x, pointer.y, worldPt.x, worldPt.y);
+        return;
+      }
+
+      // Otherwise track pan vs tap (only enters pan after > PAN_DEADZONE_PX movement)
+      this.pointerGestureMode = 'pan';
     });
 
     this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
+      if (this.getActiveTouchPointers()) {
+        this.startOrUpdatePinch();
+        return;
+      }
+      if (this.isPinching) {
+        this.endPinch();
+        return;
+      }
+      if (this.isPinchBlocked(pointer)) {
+        this.cancelActivePointerGesture();
+        return;
+      }
+
+      const state = useGameStore.getState();
+      if (state.draggingMaterial && this.pointerGestureMode === 'pan') {
+        this.cancelActivePointerGesture();
+      }
+
       const worldPt = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
       const coords = this.screenToGrid(worldPt.x, worldPt.y);
+
+      if (this.pointerGestureMode === 'pan' && pointer.isDown && !state.draggingMaterial) {
+        const totalDist = Math.hypot(
+          pointer.x - this.pointerDownScreenX,
+          pointer.y - this.pointerDownScreenY,
+        );
+        if (!this.pointerDownMovedPastDeadzone && totalDist > PAN_DEADZONE_PX) {
+          this.pointerDownMovedPastDeadzone = true;
+          this.cameraTween?.stop();
+          this.cameraTween = null;
+          this.targetCameraZoom = null;
+          useGameStore.getState().closeFrontierConfirm();
+          this.hoveredTile = null;
+          this.hoverDiamond.clear();
+        }
+
+        if (this.pointerDownMovedPastDeadzone) {
+          const dx = pointer.x - this.pointerPrevScreenX;
+          const dy = pointer.y - this.pointerPrevScreenY;
+          const cam = this.cameras.main;
+          this.applyClampedScroll(
+            cam.scrollX - dx / cam.zoom,
+            cam.scrollY - dy / cam.zoom,
+          );
+          this.notifyCameraState();
+          if (this.input.manager?.canvas) {
+            this.input.manager.canvas.style.cursor = 'grabbing';
+          }
+          this.pointerPrevScreenX = pointer.x;
+          this.pointerPrevScreenY = pointer.y;
+          return;
+        }
+        this.pointerPrevScreenX = pointer.x;
+        this.pointerPrevScreenY = pointer.y;
+      }
+
       this.hoveredTile = coords;
       this.drawHoverHighlight();
       if (this.input.manager?.canvas) {
         this.input.manager.canvas.style.cursor = coords ? 'pointer' : 'default';
       }
 
-      if (this.sweepActive && pointer.isDown) {
+      if (this.pointerGestureMode === 'sweep' && this.sweepActive && pointer.isDown) {
         this.continueSweep(pointer.x, pointer.y, worldPt.x, worldPt.y);
       }
     });
 
-    const endSweep = (pointer: Phaser.Input.Pointer) => {
-      if (!this.sweepActive) return;
-      const wasTap = !this.sweepExceededThreshold && !this.sweepCollectedAny;
+    const handlePointerEnd = (pointer: Phaser.Input.Pointer, isOutside: boolean) => {
+      const wasSuppressed = this.suppressedPointerIds.delete(pointer.id);
+      if (this.isPinching && !this.getActiveTouchPointers()) {
+        this.endPinch();
+        this.cancelActivePointerGesture();
+        return;
+      }
+      if (wasSuppressed || this.isPinching || Date.now() < this.pinchCooldownUntil) {
+        this.cancelActivePointerGesture();
+        return;
+      }
+
+      if (this.pointerGestureMode === 'pan') {
+        const wasTap = !this.pointerDownMovedPastDeadzone && !isOutside;
+        const startPt = this.cameras.main.getWorldPoint(
+          this.pointerDownScreenX,
+          this.pointerDownScreenY,
+        );
+        this.cancelActivePointerGesture();
+        if (this.input.manager?.canvas) {
+          const curWorld = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+          this.input.manager.canvas.style.cursor = this.screenToGrid(curWorld.x, curWorld.y)
+            ? 'pointer'
+            : 'default';
+        }
+        if (wasTap) {
+          const coords = this.screenToGrid(startPt.x, startPt.y);
+          if (coords) {
+            this.onTilePressed(coords.row, coords.col);
+          } else if (pointer.button === 0 || pointer.wasTouch) {
+            const st = useGameStore.getState();
+            if (st.selectedMachineCoords) st.closeInspector();
+            if (st.frontierConfirmTile) st.closeFrontierConfirm();
+          }
+        }
+        return;
+      }
+
+      if (this.pointerGestureMode !== 'sweep' || !this.sweepActive) return;
+      const wasTap = !this.sweepExceededThreshold && !this.sweepCollectedAny && !isOutside;
       const startPt = this.cameras.main.getWorldPoint(this.sweepStartX, this.sweepStartY);
-      this.sweepActive = false;
-      this.sweepBlockedFullIds.clear();
-      this.sweepTrail = [];
-      this.sweepTrailGraphics.clear();
+      this.cancelActivePointerGesture();
 
       if (wasTap) {
         const coords = this.screenToGrid(startPt.x, startPt.y);
         if (coords) {
           this.onTilePressed(coords.row, coords.col);
-        } else if (pointer.button === 0) {
+        } else if (pointer.button === 0 || pointer.wasTouch) {
           const st = useGameStore.getState();
           if (st.selectedMachineCoords) st.closeInspector();
           if (st.frontierConfirmTile) st.closeFrontierConfirm();
@@ -207,8 +366,30 @@ export class PrintFarmScene extends Phaser.Scene {
       }
     };
 
-    this.input.on('pointerup', endSweep);
-    this.input.on('pointerupoutside', endSweep);
+    this.input.on('pointerup', (pointer: Phaser.Input.Pointer) => handlePointerEnd(pointer, false));
+    this.input.on('pointerupoutside', (pointer: Phaser.Input.Pointer) =>
+      handlePointerEnd(pointer, true),
+    );
+
+    this.input.on('wheel', (
+      pointer: Phaser.Input.Pointer,
+      _gameObjects: Phaser.GameObjects.GameObject[],
+      _deltaX: number,
+      deltaY: number,
+    ) => {
+      if (this.isDestroyed || deltaY === 0) return;
+      this.cameraTween?.stop();
+      this.cameraTween = null;
+      this.targetCameraZoom = null;
+      useGameStore.getState().closeFrontierConfirm();
+      const factor = deltaY < 0 ? 1.1 : 1 / 1.1;
+      const nextZoom = Phaser.Math.Clamp(
+        this.cameras.main.zoom * factor,
+        MIN_CAMERA_ZOOM,
+        MAX_CAMERA_ZOOM,
+      );
+      this.zoomAroundPoint(nextZoom, pointer.x, pointer.y);
+    });
 
     this.input.on('pointerout', () => {
       this.hoveredTile = null;
@@ -230,6 +411,11 @@ export class PrintFarmScene extends Phaser.Scene {
     this.isDestroyed = true;
     this.unregisterGridBridge?.();
     this.unregisterGridBridge = null;
+    this.unregisterCameraBridge?.();
+    this.unregisterCameraBridge = null;
+    this.cameraTween?.stop();
+    this.cameraTween = null;
+    this.suppressedPointerIds.clear();
     if (this.unsubscribeStore) {
       this.unsubscribeStore();
       this.unsubscribeStore = null;
@@ -245,12 +431,278 @@ export class PrintFarmScene extends Phaser.Scene {
     if (this.isDestroyed) return;
     useGameStore.getState().closeFrontierConfirm();
     this.computeLayout();
+    this.applyClampedScroll(this.cameras.main.scrollX, this.cameras.main.scrollY);
+    this.notifyCameraState();
     this.drawBackdropAndSlab();
     this.layoutFloorGrid();
     this.applyFloorTileStates();
     this.machineVisuals.forEach((v) => this.positionMachineVisual(v, false));
     this.drawSelectionHighlight();
     this.drawHoverHighlight();
+  }
+
+  private getCameraSnapshot(): CameraSnapshot {
+    const cam = this.cameras?.main;
+    if (!cam) {
+      return {
+        zoom: 1,
+        minZoom: MIN_CAMERA_ZOOM,
+        maxZoom: MAX_CAMERA_ZOOM,
+        isDefault: true,
+      };
+    }
+    const isDefault =
+      Math.abs(cam.zoom - 1) < 0.02 &&
+      Math.abs(cam.scrollX) < 3 &&
+      Math.abs(cam.scrollY) < 3;
+    return {
+      zoom: cam.zoom,
+      minZoom: MIN_CAMERA_ZOOM,
+      maxZoom: MAX_CAMERA_ZOOM,
+      isDefault,
+    };
+  }
+
+  private notifyCameraState(): void {
+    if (this.isDestroyed) return;
+    notifyCameraListeners(this.getCameraSnapshot());
+  }
+
+  private applyClampedScroll(scrollX: number, scrollY: number): void {
+    const cam = this.cameras.main;
+    const hw = TILE_W * 0.5 * this.gridScale;
+    const hh = TILE_H * 0.5 * this.gridScale;
+
+    // 9x9 garage world-space bounds with generous padding so corner tiles can be centered
+    const garageMinX = this.originX - GRID_ROWS * hw - TILE_W * 0.9 * this.gridScale;
+    const garageMaxX = this.originX + GRID_COLS * hw + TILE_W * 0.9 * this.gridScale;
+    const garageMinY = this.originY - hh - TILE_H * 1.6 * this.gridScale;
+    const garageMaxY = this.originY + (GRID_ROWS + GRID_COLS - 1) * hh + TILE_H * 1.0 * this.gridScale;
+
+    const minScrollX = Math.min(0, garageMinX - cam.width * 0.5);
+    const maxScrollX = Math.max(0, garageMaxX - cam.width * 0.5);
+    const minScrollY = Math.min(0, garageMinY - cam.height * 0.5);
+    const maxScrollY = Math.max(0, garageMaxY - cam.height * 0.5);
+
+    cam.scrollX = Phaser.Math.Clamp(scrollX, minScrollX, maxScrollX);
+    cam.scrollY = Phaser.Math.Clamp(scrollY, minScrollY, maxScrollY);
+  }
+
+  private zoomAroundPoint(targetZoom: number, screenX: number, screenY: number): void {
+    const cam = this.cameras.main;
+    const clampedZoom = Phaser.Math.Clamp(targetZoom, MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+    const anchorWorld = cam.getWorldPoint(screenX, screenY);
+    cam.setZoom(clampedZoom);
+    const nextScrollX =
+      anchorWorld.x - cam.width * 0.5 - (screenX - cam.width * 0.5) / clampedZoom;
+    const nextScrollY =
+      anchorWorld.y - cam.height * 0.5 - (screenY - cam.height * 0.5) / clampedZoom;
+    this.applyClampedScroll(nextScrollX, nextScrollY);
+    this.notifyCameraState();
+  }
+
+  private stepCameraZoom(delta: number): void {
+    if (this.isDestroyed || !this.cameras?.main) return;
+    const cam = this.cameras.main;
+    useGameStore.getState().closeFrontierConfirm();
+    const baseZoom = this.targetCameraZoom ?? cam.zoom;
+    const targetZoom = Phaser.Math.Clamp(
+      Math.round((baseZoom + delta) * 100) / 100,
+      MIN_CAMERA_ZOOM,
+      MAX_CAMERA_ZOOM,
+    );
+    this.targetCameraZoom = targetZoom;
+
+    const proxy = { zoom: cam.zoom };
+    this.cameraTween?.stop();
+    this.cameraTween = this.tweens.add({
+      targets: proxy,
+      zoom: targetZoom,
+      duration: 170,
+      ease: 'Cubic.easeOut',
+      onUpdate: () => {
+        if (this.isDestroyed) return;
+        this.zoomAroundPoint(proxy.zoom, cam.width * 0.5, cam.height * 0.5);
+      },
+      onComplete: () => {
+        this.targetCameraZoom = null;
+        this.cameraTween = null;
+        this.notifyCameraState();
+      },
+    });
+  }
+
+  private resetCameraView(): void {
+    if (this.isDestroyed || !this.cameras?.main) return;
+    const cam = this.cameras.main;
+    useGameStore.getState().closeFrontierConfirm();
+    this.targetCameraZoom = 1;
+    const proxy = {
+      zoom: cam.zoom,
+      scrollX: cam.scrollX,
+      scrollY: cam.scrollY,
+    };
+    this.cameraTween?.stop();
+    this.cameraTween = this.tweens.add({
+      targets: proxy,
+      zoom: 1,
+      scrollX: 0,
+      scrollY: 0,
+      duration: 210,
+      ease: 'Cubic.easeOut',
+      onUpdate: () => {
+        if (this.isDestroyed) return;
+        cam.setZoom(proxy.zoom);
+        cam.scrollX = proxy.scrollX;
+        cam.scrollY = proxy.scrollY;
+        this.notifyCameraState();
+      },
+      onComplete: () => {
+        this.targetCameraZoom = null;
+        this.cameraTween = null;
+        this.notifyCameraState();
+      },
+    });
+  }
+
+  private getActiveTouchPointers(): [Phaser.Input.Pointer, Phaser.Input.Pointer] | null {
+    const downPointers = [
+      this.input.pointer1,
+      this.input.pointer2,
+      this.input.pointer3,
+      this.input.pointer4,
+    ].filter((p): p is Phaser.Input.Pointer => Boolean(p && p.isDown));
+    if (downPointers.length >= 2) {
+      return [downPointers[0], downPointers[1]];
+    }
+    return null;
+  }
+
+  private isPinchBlocked(pointer: Phaser.Input.Pointer): boolean {
+    return (
+      this.isPinching ||
+      Date.now() < this.pinchCooldownUntil ||
+      this.suppressedPointerIds.has(pointer.id) ||
+      this.getActiveTouchPointers() !== null
+    );
+  }
+
+  private isPointOnCollectibleMachine(
+    worldX: number,
+    worldY: number,
+    coords: { row: number; col: number } | null,
+  ): boolean {
+    const now = Date.now();
+    const state = useGameStore.getState();
+
+    // Check base floor tile for finished/failed machine
+    if (coords) {
+      const cell = state.grid[coords.row]?.[coords.col];
+      if (cell?.job && isJobComplete(cell.job, now)) {
+        return true;
+      }
+    }
+
+    // Check floating pickup icons directly
+    const camZoom = Math.max(MIN_CAMERA_ZOOM, this.cameras.main.zoom);
+    const pickupHitRadius = Math.max(24 / camZoom, 34 * this.gridScale);
+    for (const v of this.machineVisuals.values()) {
+      if (!v.pickup.visible) continue;
+      if (Math.hypot(worldX - v.pickup.x, worldY - v.pickup.y) <= pickupHitRadius) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private cancelActivePointerGesture(): void {
+    this.pointerGestureMode = 'none';
+    this.pointerDownMovedPastDeadzone = false;
+    this.cancelSweep();
+  }
+
+  private cancelSweep(): void {
+    this.sweepActive = false;
+    this.sweepExceededThreshold = false;
+    this.sweepCollectedAny = false;
+    this.sweepBlockedFullIds.clear();
+    this.sweepTrail = [];
+    this.sweepTrailGraphics?.clear();
+  }
+
+  private startOrUpdatePinch(): void {
+    const pair = this.getActiveTouchPointers();
+    if (!pair) {
+      if (this.isPinching) this.endPinch();
+      return;
+    }
+
+    const [p1, p2] = pair;
+    this.suppressedPointerIds.add(p1.id);
+    this.suppressedPointerIds.add(p2.id);
+
+    const dist = Math.max(12, Math.hypot(p2.x - p1.x, p2.y - p1.y));
+    const midX = (p1.x + p2.x) * 0.5;
+    const midY = (p1.y + p2.y) * 0.5;
+
+    if (!this.isPinching) {
+      this.isPinching = true;
+      this.cameraTween?.stop();
+      this.cameraTween = null;
+      this.targetCameraZoom = null;
+      this.cancelActivePointerGesture();
+      this.hoveredTile = null;
+      this.hoverDiamond.clear();
+      useGameStore.getState().closeFrontierConfirm();
+
+      this.lastPinchDist = dist;
+      this.lastPinchMidX = midX;
+      this.lastPinchMidY = midY;
+      return;
+    }
+
+    if (this.lastPinchDist <= 0) {
+      this.lastPinchDist = dist;
+      this.lastPinchMidX = midX;
+      this.lastPinchMidY = midY;
+      return;
+    }
+
+    const cam = this.cameras.main;
+    const anchorWorld = cam.getWorldPoint(this.lastPinchMidX, this.lastPinchMidY);
+    const ratio = dist / this.lastPinchDist;
+    const nextZoom = Phaser.Math.Clamp(cam.zoom * ratio, MIN_CAMERA_ZOOM, MAX_CAMERA_ZOOM);
+    cam.setZoom(nextZoom);
+
+    const nextScrollX =
+      anchorWorld.x - cam.width * 0.5 - (midX - cam.width * 0.5) / nextZoom;
+    const nextScrollY =
+      anchorWorld.y - cam.height * 0.5 - (midY - cam.height * 0.5) / nextZoom;
+    this.applyClampedScroll(nextScrollX, nextScrollY);
+    this.notifyCameraState();
+
+    this.lastPinchDist = dist;
+    this.lastPinchMidX = midX;
+    this.lastPinchMidY = midY;
+  }
+
+  private endPinch(): void {
+    if (!this.isPinching) return;
+    this.isPinching = false;
+    this.pinchCooldownUntil = Date.now() + PINCH_COOLDOWN_MS;
+    this.lastPinchDist = 0;
+    this.cancelActivePointerGesture();
+    // Drop suppressed IDs for pointers that have already lifted
+    const downIds = new Set(
+      [this.input.pointer1, this.input.pointer2, this.input.pointer3, this.input.pointer4]
+        .filter((p): p is Phaser.Input.Pointer => Boolean(p && p.isDown))
+        .map((p) => p.id),
+    );
+    for (const id of Array.from(this.suppressedPointerIds)) {
+      if (!downIds.has(id)) {
+        this.suppressedPointerIds.delete(id);
+      }
+    }
   }
 
   private computeLayout(): void {
@@ -311,12 +763,12 @@ export class PrintFarmScene extends Phaser.Scene {
 
     this.backdrop.clear();
     this.backdrop.fillGradientStyle(0x0f172a, 0x0f172a, 0x1e293b, 0x172033, 1);
-    this.backdrop.fillRect(0, 0, w, h);
+    this.backdrop.fillRect(-w, -h, w * 3, h * 3);
 
     this.backdrop.fillStyle(0x334155, 0.25);
     const step = 36;
-    for (let gx = step / 2; gx < w; gx += step) {
-      for (let gy = step / 2; gy < h; gy += step) {
+    for (let gx = -w + step / 2; gx < w * 2; gx += step) {
+      for (let gy = -h + step / 2; gy < h * 2; gy += step) {
         this.backdrop.fillRect(gx - 1, gy - 1, 2, 2);
       }
     }
@@ -328,15 +780,6 @@ export class PrintFarmScene extends Phaser.Scene {
     );
     const spanTiles = Math.min(GRID_COLS, (bbox.maxCol - bbox.minCol + bbox.maxRow - bbox.minRow + 2) * 0.5);
     const dioramaW = spanTiles * TILE_W * this.gridScale;
-    this.backdrop.fillStyle(0x38bdf8, 0.055);
-    this.backdrop.fillCircle(center.x, center.y, dioramaW * 0.62);
-    this.backdrop.fillStyle(0x0f172a, 0.16);
-    this.backdrop.fillEllipse(
-      center.x,
-      center.y + TILE_H * 2.65 * this.gridScale,
-      dioramaW * 0.96,
-      dioramaW * 0.34,
-    );
 
     const hw = TILE_W * 0.5 * this.gridScale;
     const hh = TILE_H * 0.5 * this.gridScale;
@@ -357,6 +800,15 @@ export class PrintFarmScene extends Phaser.Scene {
     };
 
     this.slabGraphics.clear();
+    this.slabGraphics.fillStyle(0x38bdf8, 0.055);
+    this.slabGraphics.fillCircle(center.x, center.y, dioramaW * 0.62);
+    this.slabGraphics.fillStyle(0x0f172a, 0.16);
+    this.slabGraphics.fillEllipse(
+      center.x,
+      center.y + TILE_H * 2.65 * this.gridScale,
+      dioramaW * 0.96,
+      dioramaW * 0.34,
+    );
     this.slabGraphics.fillStyle(0x020617, 0.42);
     this.slabGraphics.beginPath();
     this.slabGraphics.moveTo(leftCorner.x, leftCorner.y + thickness + 10);
@@ -478,12 +930,15 @@ export class PrintFarmScene extends Phaser.Scene {
           tile.setAlpha(1);
           clutter.setVisible(false);
         } else if (isFrontierTile(r, c, unlockedTiles, GRID_ROWS)) {
-          // Orthogonal frontier tile: slightly brighter + crisp subtle outline + tiny '+' cue (no price clutter)
+          // Orthogonal frontier tile: slightly brighter + crisp subtle outline + tiny '+' cue (sparse clutter)
+          const hasClutter = tileHasClutter(r, c);
           tile.setTint(0x64748b);
           tile.setAlpha(0.76);
-          clutter.setVisible(true);
-          clutter.setTint(0xe2e8f0);
-          clutter.setAlpha(0.95);
+          clutter.setVisible(hasClutter);
+          if (hasClutter) {
+            clutter.setTint(0xe2e8f0);
+            clutter.setAlpha(0.95);
+          }
 
           const pos = this.isoToScreen(r, c);
           this.frontierGraphics.lineStyle(1.4, 0x34d399, 0.48);
@@ -506,12 +961,15 @@ export class PrintFarmScene extends Phaser.Scene {
           this.frontierGraphics.lineTo(pos.x, plusY + plusR);
           this.frontierGraphics.strokePath();
         } else {
-          // Deeper locked concrete garage tile with dimmed clutter prop
+          // Deeper locked concrete garage tile (sparse clutter ~35%, plain dark floor ~65%)
+          const hasClutter = tileHasClutter(r, c);
           tile.setTint(0x475569);
           tile.setAlpha(0.5);
-          clutter.setVisible(true);
-          clutter.setTint(0x94a3b8);
-          clutter.setAlpha(0.72);
+          clutter.setVisible(hasClutter);
+          if (hasClutter) {
+            clutter.setTint(0x94a3b8);
+            clutter.setAlpha(0.72);
+          }
         }
       }
     }
@@ -680,7 +1138,8 @@ export class PrintFarmScene extends Phaser.Scene {
     const store = useGameStore.getState();
     if (store.buildMode || store.movingMachineCoords || store.draggingMaterial) return;
     let usedNow = getUsedStorage(store.filament, store.finishedInventory);
-    const pickupHitRadius = Math.max(24, 34 * this.gridScale);
+    const camZoom = Math.max(MIN_CAMERA_ZOOM, this.cameras.main.zoom);
+    const pickupHitRadius = Math.max(24 / camZoom, 34 * this.gridScale);
 
     const candidateIds = new Set<string>();
 
@@ -760,12 +1219,13 @@ export class PrintFarmScene extends Phaser.Scene {
     this.sweepTrail = this.sweepTrail.filter((pt) => now - pt.at <= 240);
     if (this.sweepTrail.length === 0) return;
 
+    const camZoom = Math.max(MIN_CAMERA_ZOOM, this.cameras.main.zoom);
     for (let i = 1; i < this.sweepTrail.length; i++) {
       const prev = this.sweepTrail[i - 1];
       const cur = this.sweepTrail[i];
       const age = (now - cur.at) / 240;
       const alpha = Math.max(0, 0.55 * (1 - age));
-      const width = Math.max(1.5, 6 * (1 - age));
+      const width = Math.max(1.5, 6 * (1 - age)) / camZoom;
       this.sweepTrailGraphics.lineStyle(width, 0x67e8f9, alpha);
       this.sweepTrailGraphics.beginPath();
       this.sweepTrailGraphics.moveTo(prev.x, prev.y);
@@ -774,7 +1234,7 @@ export class PrintFarmScene extends Phaser.Scene {
     }
 
     const head = this.sweepTrail[this.sweepTrail.length - 1];
-    this.sweepTrailGraphics.lineStyle(2, 0xfef08a, 0.75);
+    this.sweepTrailGraphics.lineStyle(2 / camZoom, 0xfef08a, 0.75);
     this.sweepTrailGraphics.strokeCircle(head.x, head.y, 13 * Math.max(0.85, this.gridScale));
   }
 
@@ -815,9 +1275,12 @@ export class PrintFarmScene extends Phaser.Scene {
     ) {
       if (isFrontierTile(row, col, store.unlockedTiles, GRID_ROWS) && this.game?.canvas) {
         const pos = this.isoToScreen(row, col);
+        const cam = this.cameras.main;
+        const viewX = (pos.x - cam.scrollX - cam.width * 0.5) * cam.zoom + cam.width * 0.5;
+        const viewY = (pos.y - cam.scrollY - cam.height * 0.5) * cam.zoom + cam.height * 0.5;
         const rect = this.game.canvas.getBoundingClientRect();
-        const cssX = (pos.x / this.scale.width) * rect.width;
-        const cssY = (pos.y / this.scale.height) * rect.height;
+        const cssX = (viewX / this.scale.width) * rect.width;
+        const cssY = (viewY / this.scale.height) * rect.height;
         store.selectFrontierTile(row, col, cssX, cssY);
       } else {
         store.closeFrontierConfirm();
@@ -861,6 +1324,8 @@ export class PrintFarmScene extends Phaser.Scene {
       this.lastUnlockedTilesKey = tilesKey;
       this.lastUnlockedSet = new Set(state.unlockedTiles);
       this.computeLayout();
+      this.applyClampedScroll(this.cameras.main.scrollX, this.cameras.main.scrollY);
+      this.notifyCameraState();
       this.drawBackdropAndSlab();
       this.layoutFloorGrid();
       this.applyFloorTileStates();
@@ -975,11 +1440,12 @@ export class PrintFarmScene extends Phaser.Scene {
 
     const levelBadgeText = this.add.text(0, 0, '', {
       fontFamily: 'Inter, system-ui, sans-serif',
-      fontSize: '9px',
+      fontSize: '18px',
       fontStyle: '800',
       color: '#f8fafc',
     });
     levelBadgeText.setOrigin(0.5, 0.5);
+    levelBadgeText.setScale(0.5 * this.gridScale);
     levelBadgeText.setDepth(107 + entity.row + entity.col);
     levelBadgeText.setVisible(false);
 
@@ -993,13 +1459,14 @@ export class PrintFarmScene extends Phaser.Scene {
 
     const barText = this.add.text(0, 0, '', {
       fontFamily: 'Inter, system-ui, sans-serif',
-      fontSize: `${Math.max(10, Math.round(11 * Math.max(0.85, this.gridScale * 1.15)))}px`,
+      fontSize: '20px',
       fontStyle: 'bold',
       color: '#f8fafc',
       stroke: '#0f172a',
-      strokeThickness: 3,
+      strokeThickness: 6,
     });
     barText.setOrigin(0.5, 1);
+    barText.setScale(0.55 * this.gridScale);
     barText.setDepth(112 + entity.row + entity.col);
     barText.setVisible(false);
 
@@ -1031,8 +1498,11 @@ export class PrintFarmScene extends Phaser.Scene {
     const failXBadge = this.add.graphics();
     failXBadge.setDepth(1001 + entity.row + entity.col);
     failXBadge.setVisible(false);
-    // Generous circular hit area in texture coordinates (128x128 at 2x TEX_SCALE)
-    pickup.setInteractive(new Phaser.Geom.Circle(64, 64, 68), Phaser.Geom.Circle.Contains);
+    // Generous circular hit area in oversampled SVG texture coordinates (64x64 * TEX_SCALE)
+    pickup.setInteractive(
+      new Phaser.Geom.Circle(32 * TEX_SCALE, 32 * TEX_SCALE, 34 * TEX_SCALE),
+      Phaser.Geom.Circle.Contains,
+    );
     if (pickup.input) {
       pickup.input.cursor = 'pointer';
     }
@@ -1043,20 +1513,31 @@ export class PrintFarmScene extends Phaser.Scene {
       event: Phaser.Types.Input.EventData,
     ) => {
       event.stopPropagation();
+      if (this.getActiveTouchPointers()) {
+        this.startOrUpdatePinch();
+        return;
+      }
+      if (this.isPinching || Date.now() < this.pinchCooldownUntil) {
+        this.cancelActivePointerGesture();
+        return;
+      }
+      this.suppressedPointerIds.delete(pointer.id);
       const worldPt = this.cameras.main.getWorldPoint(pointer.x, pointer.y);
+      this.pointerGestureMode = 'sweep';
       this.beginSweep(pointer.x, pointer.y, worldPt.x, worldPt.y);
       this.onPickupPressed(entity.id);
     });
 
     const fullTag = this.add.text(0, 0, 'FULL', {
       fontFamily: 'Inter, system-ui, sans-serif',
-      fontSize: '9px',
+      fontSize: '18px',
       fontStyle: '800',
       color: '#fef2f2',
       backgroundColor: '#dc2626',
-      padding: { x: 4, y: 1 },
+      padding: { x: 8, y: 2 },
     });
     fullTag.setOrigin(0.5, 1);
+    fullTag.setScale(0.5 * this.gridScale);
     fullTag.setDepth(1002 + entity.row + entity.col);
     fullTag.setVisible(false);
 
@@ -1100,25 +1581,44 @@ export class PrintFarmScene extends Phaser.Scene {
       v.levelBadgeText.setVisible(false);
       return;
     }
+    const s = this.gridScale;
     const pos = this.isoToScreen(v.row, v.col);
-    const bx = pos.x + 28 * this.gridScale;
-    const by = pos.y + 8 * this.gridScale;
+    const bx = pos.x + 28 * s;
+    const by = pos.y + 8 * s;
     const isMax = v.level >= MAX_MACHINE_LEVEL;
     const bgHex = isMax ? 0xf59e0b : 0xc2410c;
     const borderHex = isMax ? 0xfef08a : 0xfdba74;
-    const w = 28;
-    const h = 15;
+    const w = 28 * s;
+    const h = 15 * s;
+    const radius = Math.max(1.5, 4 * s);
 
     v.levelBadgeBg.fillStyle(bgHex, 0.96);
-    v.levelBadgeBg.fillRoundedRect(bx - w * 0.5, by - h * 0.5, w, h, 4);
-    v.levelBadgeBg.lineStyle(1.2, borderHex, 0.95);
-    v.levelBadgeBg.strokeRoundedRect(bx - w * 0.5, by - h * 0.5, w, h, 4);
+    v.levelBadgeBg.fillRoundedRect(bx - w * 0.5, by - h * 0.5, w, h, radius);
+    v.levelBadgeBg.lineStyle(Math.max(0.8, 1.2 * s), borderHex, 0.95);
+    v.levelBadgeBg.strokeRoundedRect(bx - w * 0.5, by - h * 0.5, w, h, radius);
     v.levelBadgeBg.setVisible(true);
 
     v.levelBadgeText.setPosition(bx, by);
+    v.levelBadgeText.setScale(0.5 * s);
     v.levelBadgeText.setText(`Lv.${v.level}`);
     v.levelBadgeText.setColor(isMax ? '#0f172a' : '#f8fafc');
     v.levelBadgeText.setVisible(true);
+  }
+
+  private drawStatusDot(v: MachineVisual, isFailed: boolean): void {
+    const s = this.gridScale;
+    const pos = this.isoToScreen(v.row, v.col);
+    const headOffsetY = (v.type === 'recycler' ? 78 : 90) * s;
+    const dotY = pos.y - headOffsetY + 2 * s;
+    const dotColor = isFailed ? 0xef4444 : v.type === 'recycler' ? 0x2dd4bf : 0xfb923c;
+    const bgR = (isFailed ? 8 : 7.5) * s;
+    const fgR = (isFailed ? 5.2 : 4.8) * s;
+
+    v.statusDot.clear();
+    v.statusDot.fillStyle(0x0f172a, isFailed ? 0.85 : 0.75);
+    v.statusDot.fillCircle(pos.x, dotY, bgR);
+    v.statusDot.fillStyle(dotColor, 1);
+    v.statusDot.fillCircle(pos.x, dotY, fgR);
   }
 
   private updateVisualDepths(v: MachineVisual): void {
@@ -1170,6 +1670,7 @@ export class PrintFarmScene extends Phaser.Scene {
     visual.failXBadge.setPosition(pos.x, pickupY);
     visual.spaghettiGfx.setPosition(pos.x, pos.y - 26 * this.gridScale);
     visual.fullTag.setPosition(pos.x, pickupY - 22 * this.gridScale);
+    visual.fullTag.setScale(0.5 * this.gridScale);
 
     if (visual.bobTween) {
       visual.bobTween.stop();
@@ -1187,17 +1688,10 @@ export class PrintFarmScene extends Phaser.Scene {
       });
     }
 
-    visual.statusDot.clear();
-    const dotColor = visual.type === 'recycler' ? 0x2dd4bf : 0xfb923c;
-    visual.statusDot.fillStyle(0x0f172a, 0.75);
-    visual.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 7.5);
-    visual.statusDot.fillStyle(dotColor, 1);
-    visual.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 4.8);
+    this.drawStatusDot(visual, visual.lastStatus === 'failed');
 
-    visual.barText.setPosition(pos.x, pos.y - headOffsetY - 10 * this.gridScale);
-    visual.barText.setFontSize(
-      `${Math.max(10, Math.round(11 * Math.max(0.85, this.gridScale * 1.15)))}px`,
-    );
+    visual.barText.setPosition(pos.x, pos.y - headOffsetY - 8.5 * this.gridScale);
+    visual.barText.setScale(0.55 * this.gridScale);
 
     this.drawLevelBadge(visual);
   }
@@ -1249,14 +1743,15 @@ export class PrintFarmScene extends Phaser.Scene {
   }
 
   private drawFailedMarkers(v: MachineVisual, entity: MachineEntity): void {
-    const r = 24 * this.gridScale;
+    const s = this.gridScale;
+    const r = 24 * s;
     v.failBubbleRing.clear();
-    v.failBubbleRing.lineStyle(2.4, 0xef4444, 0.96);
+    v.failBubbleRing.lineStyle(Math.max(1.2, 2.4 * s), 0xef4444, 0.96);
     v.failBubbleRing.strokeCircle(0, 0, r);
 
-    const xSize = Math.max(8, 10 * this.gridScale);
+    const xSize = 10 * s;
     v.failXBadge.clear();
-    v.failXBadge.lineStyle(4.2, 0x0f172a, 0.92);
+    v.failXBadge.lineStyle(Math.max(2, 4.2 * s), 0x0f172a, 0.92);
     v.failXBadge.beginPath();
     v.failXBadge.moveTo(-xSize, -xSize);
     v.failXBadge.lineTo(xSize, xSize);
@@ -1264,7 +1759,7 @@ export class PrintFarmScene extends Phaser.Scene {
     v.failXBadge.lineTo(-xSize, xSize);
     v.failXBadge.strokePath();
 
-    v.failXBadge.lineStyle(2.6, 0xef4444, 1);
+    v.failXBadge.lineStyle(Math.max(1.2, 2.6 * s), 0xef4444, 1);
     v.failXBadge.beginPath();
     v.failXBadge.moveTo(-xSize, -xSize);
     v.failXBadge.lineTo(xSize, xSize);
@@ -1275,8 +1770,7 @@ export class PrintFarmScene extends Phaser.Scene {
     v.spaghettiGfx.clear();
     if (entity.type === 'printer') {
       const matColor = entity.job?.material === 'petg' ? 0xc084fc : 0x38bdf8;
-      const s = this.gridScale;
-      v.spaghettiGfx.lineStyle(2.2 * Math.max(0.8, s), matColor, 0.92);
+      v.spaghettiGfx.lineStyle(Math.max(1.2, 2.2 * s), matColor, 0.92);
       v.spaghettiGfx.beginPath();
       v.spaghettiGfx.moveTo(-14 * s, 2 * s);
       v.spaghettiGfx.lineTo(-6 * s, -6 * s);
@@ -1376,12 +1870,7 @@ export class PrintFarmScene extends Phaser.Scene {
         v.fullTag.setVisible(false);
         v.pickup.setAlpha(1);
         v.pickup.clearTint();
-        v.statusDot.clear();
-        const dotColor = v.type === 'recycler' ? 0x2dd4bf : 0xfb923c;
-        v.statusDot.fillStyle(0x0f172a, 0.75);
-        v.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 7.5);
-        v.statusDot.fillStyle(dotColor, 1);
-        v.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 4.8);
+        this.drawStatusDot(v, false);
         v.statusDot.setVisible(true);
         v.statusDot.setAlpha(1);
         v.idleDotTween = this.tweens.add({
@@ -1443,11 +1932,7 @@ export class PrintFarmScene extends Phaser.Scene {
         } else {
           v.spaghettiGfx.setVisible(false);
           v.sprite.setTint(0xfca5a5);
-          v.statusDot.clear();
-          v.statusDot.fillStyle(0x0f172a, 0.85);
-          v.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 8);
-          v.statusDot.fillStyle(0xef4444, 1);
-          v.statusDot.fillCircle(pos.x, pos.y - headOffsetY + 2, 5.2);
+          this.drawStatusDot(v, true);
           v.statusDot.setVisible(true);
           v.statusDot.setAlpha(1);
           v.lastSmokeAt = 0;
@@ -1524,10 +2009,14 @@ export class PrintFarmScene extends Phaser.Scene {
     }
 
     if (status === 'working' && entity.job) {
+      const s = this.gridScale;
       const progress = getJobProgress(entity.job, now);
       const remaining = getJobRemainingMs(entity.job, now);
-      const barW = Math.max(46, 56 * this.gridScale);
-      const barH = Math.max(7, 9 * this.gridScale);
+      const barW = 56 * s;
+      const barH = 9 * s;
+      const pad = 1.5 * s;
+      const outerR = Math.max(1.5, 4 * s);
+      const innerR = Math.max(1, 3 * s);
       const bx = pos.x - barW * 0.5;
       const by = pos.y - headOffsetY - barH * 0.5;
       const mat: FilamentMaterial = entity.job.material === 'petg' ? 'petg' : 'pla';
@@ -1542,38 +2031,41 @@ export class PrintFarmScene extends Phaser.Scene {
 
       v.barBg.clear();
       v.barBg.fillStyle(0x0f172a, 0.92);
-      v.barBg.fillRoundedRect(bx - 1.5, by - 1.5, barW + 3, barH + 3, 4);
-      v.barBg.lineStyle(1, mat === 'petg' ? 0xc084fc : 0x475569, 0.9);
-      v.barBg.strokeRoundedRect(bx - 1.5, by - 1.5, barW + 3, barH + 3, 4);
+      v.barBg.fillRoundedRect(bx - pad, by - pad, barW + pad * 2, barH + pad * 2, outerR);
+      v.barBg.lineStyle(Math.max(0.75, 1 * s), mat === 'petg' ? 0xc084fc : 0x475569, 0.9);
+      v.barBg.strokeRoundedRect(bx - pad, by - pad, barW + pad * 2, barH + pad * 2, outerR);
 
       v.barFill.clear();
       v.barFill.fillStyle(fillHex, 1);
-      v.barFill.fillRoundedRect(bx, by, Math.max(3, barW * progress), barH, 3);
+      v.barFill.fillRoundedRect(bx, by, Math.max(2 * s, barW * progress), barH, innerR);
 
-      v.barText.setPosition(pos.x, by - 5);
+      v.barText.setPosition(pos.x, by - 4 * s);
+      v.barText.setScale(0.55 * s);
       v.barText.setText(formatDurationCompact(remaining));
     }
   }
 
   private spawnFloatingText(row: number, col: number, text: string, color: string): void {
+    const s = this.gridScale;
     const pos = this.isoToScreen(row, col);
-    const startY = pos.y - 108 * this.gridScale;
+    const startY = pos.y - 108 * s;
     const label = this.add.text(pos.x, startY, text, {
       fontFamily: 'Inter, system-ui, sans-serif',
-      fontSize: `${Math.max(14, Math.round(16 * Math.max(0.9, this.gridScale * 1.15)))}px`,
+      fontSize: '28px',
       fontStyle: '800',
       color,
       stroke: '#0f172a',
-      strokeThickness: 4,
+      strokeThickness: 7,
     });
     label.setOrigin(0.5, 0.5);
+    label.setScale(0.5 * s);
     label.setDepth(1200);
 
     this.tweens.add({
       targets: label,
-      y: startY - 46 * this.gridScale,
+      y: startY - 46 * s,
       alpha: { from: 1, to: 0 },
-      scale: { from: 0.85, to: 1.08 },
+      scale: { from: 0.5 * s, to: 0.64 * s },
       duration: 950,
       ease: 'Cubic.easeOut',
       onComplete: () => label.destroy(),
@@ -1588,7 +2080,7 @@ export class PrintFarmScene extends Phaser.Scene {
       const dist = (22 + Math.random() * 20) * this.gridScale;
       const spark = this.add.image(pos.x, cy, TEXTURE_KEYS.spark);
       spark.setTint(tint);
-      spark.setScale(0.45 * this.gridScale + 0.15);
+      spark.setScale(0.55 * this.gridScale);
       spark.setDepth(1150);
       this.tweens.add({
         targets: spark,
@@ -1606,6 +2098,11 @@ export class PrintFarmScene extends Phaser.Scene {
 
   update(): void {
     if (this.isDestroyed) return;
+    if (this.getActiveTouchPointers()) {
+      this.startOrUpdatePinch();
+    } else if (this.isPinching) {
+      this.endPinch();
+    }
     const now = Date.now();
     this.renderSweepTrail(now);
     const state = useGameStore.getState();

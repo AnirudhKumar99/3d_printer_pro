@@ -168,32 +168,36 @@ export function TrophyCubeIcon({ className = 'w-6 h-6' }: IconProps) {
   );
 }
 
-export function CarMountIcon({ className = 'w-5 h-5' }: IconProps) {
+export function BoltIcon({ className = 'w-3.5 h-3.5' }: IconProps) {
   return (
-    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-      <polygon points="18,48 32,42 46,48 32,54" fill="#334155" />
-      <polygon points="28,32 36,30 38,46 30,48" fill="#fbbf24" />
-      <polygon points="19,12 45,8 49,32 23,36" fill="#1e293b" />
-      <polygon points="16,18 22,17 24,30 18,31" fill="#f59e0b" />
-      <polygon points="43,14 49,13 51,26 45,27" fill="#ea580c" />
-      <polygon points="26,17 40,14.5 42,27 28,29.5" fill="#a855f7" />
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M13 2 4 14h6l-1 8 11-13h-6l-1-7Z" />
     </svg>
   );
 }
 
-export function DroneFrameIcon({ className = 'w-5 h-5' }: IconProps) {
+export function StarIcon({ className = 'w-3.5 h-3.5' }: IconProps) {
   return (
-    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
-      <polygon points="13,22 26,28 24,32 11,26" fill="#475569" />
-      <polygon points="51,22 38,28 40,32 53,26" fill="#334155" />
-      <polygon points="11,40 26,33 28,37 13,44" fill="#64748b" />
-      <polygon points="53,40 38,33 36,37 51,44" fill="#475569" />
-      <polygon points="12,18 20,22 12,26 4,22" fill="#f59e0b" />
-      <polygon points="52,18 60,22 52,26 44,22" fill="#d97706" />
-      <polygon points="12,36 20,40 12,44 4,40" fill="#fbbf24" />
-      <polygon points="52,36 60,40 52,44 44,40" fill="#f59e0b" />
-      <polygon points="32,25 43,31 32,37 21,31" fill="#7e22ce" />
-      <polygon points="32,22 40,30 32,33 24,30" fill="#c084fc" />
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <polygon points="12,2.5 14.9,8.6 21.6,9.5 16.7,14.2 17.9,20.9 12,17.7 6.1,20.9 7.3,14.2 2.4,9.5 9.1,8.6" />
+    </svg>
+  );
+}
+
+export function CloseXIcon({ className = 'w-3 h-3' }: IconProps) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.8"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      className={className}
+      aria-hidden="true"
+    >
+      <line x1="6" y1="6" x2="18" y2="18" />
+      <line x1="18" y1="6" x2="6" y2="18" />
     </svg>
   );
 }

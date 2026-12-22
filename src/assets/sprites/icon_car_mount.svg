@@ -1,20 +1,23 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
-  <polygon points="32.0,49.0 50.0,56.0 32.0,61.0 14.0,56.0" fill="#0f172a" fill-opacity="0.22" />
-  <polygon points="18.0,48.0 32.0,42.0 46.0,48.0 32.0,54.0" fill="#334155" />
-  <polygon points="18.0,48.0 32.0,54.0 32.0,58.0 18.0,52.0" fill="#1e293b" />
-  <polygon points="32.0,54.0 46.0,48.0 46.0,52.0 32.0,58.0" fill="#0f172a" />
-  <polygon points="28.0,32.0 36.0,30.0 38.0,46.0 30.0,48.0" fill="#d97706" />
-  <polygon points="28.0,32.0 33.0,31.0 34.0,47.0 30.0,48.0" fill="#fbbf24" />
-  <polygon points="27.0,29.0 33.0,25.0 39.0,29.0 33.0,34.0" fill="#475569" />
-  <polygon points="27.0,29.0 33.0,25.0 33.0,34.0" fill="#64748b" />
-  <polygon points="19.0,12.0 45.0,8.0 49.0,32.0 23.0,36.0" fill="#1e293b" />
-  <polygon points="19.0,12.0 45.0,8.0 43.0,12.0 21.0,16.0" fill="#475569" />
-  <polygon points="16.0,18.0 22.0,17.0 24.0,30.0 18.0,31.0" fill="#f59e0b" />
-  <polygon points="16.0,18.0 20.0,17.5 22.0,30.5 18.0,31.0" fill="#fbbf24" />
-  <polygon points="43.0,14.0 49.0,13.0 51.0,26.0 45.0,27.0" fill="#ea580c" />
-  <polygon points="24.0,15.0 42.0,12.0 45.0,29.0 27.0,32.0" fill="#0f172a" />
-  <polygon points="26.0,17.0 40.0,14.5 42.0,27.0 28.0,29.5" fill="#a855f7" fill-opacity="0.85" />
-  <polygon points="26.0,17.0 40.0,14.5 33.0,23.0" fill="#c084fc" fill-opacity="0.85" />
-  <line x1="24.0" y1="15.0" x2="42.0" y2="12.0" stroke="#fde68a" stroke-width="1.2" stroke-linecap="round" stroke-opacity="0.8" />
-  <line x1="23.0" y1="36.0" x2="49.0" y2="32.0" stroke="#64748b" stroke-width="1.1" stroke-linecap="round" />
+  <!-- Rear vent clip prong -->
+  <polygon points="25,44 39,44 42,56 22,56" fill="#334155" />
+  <polygon points="25,44 32,44 32,56 22,56" fill="#475569" />
+  <!-- Center ball-joint neck -->
+  <rect x="28" y="34" width="8" height="12" rx="2" fill="#d97706" />
+  <!-- Left amber grip arm -->
+  <polygon points="8,18 19,18 19,38 11,42 8,36" fill="#fbbf24" />
+  <polygon points="8,24 14,24 14,34 8,34" fill="#fef08a" />
+  <!-- Right orange grip arm -->
+  <polygon points="45,18 56,18 56,36 53,42 45,38" fill="#f97316" />
+  <polygon points="50,24 56,24 56,34 50,34" fill="#fdba74" />
+  <!-- Center dark clamping bracket -->
+  <polygon points="18,12 46,12 46,42 18,42" fill="#1e293b" stroke="#f59e0b" stroke-width="2.5" stroke-linejoin="round" />
+  <!-- Diagonal inner sheen -->
+  <polygon points="21,15 43,15 21,36" fill="#334155" />
+  <!-- Center lock dial -->
+  <circle cx="32" cy="27" r="6" fill="#f59e0b" />
+  <circle cx="32" cy="27" r="2.8" fill="#0f172a" />
+  <!-- Bottom cradle feet -->
+  <rect x="18" y="40" width="9" height="5" rx="1.5" fill="#fbbf24" />
+  <rect x="37" y="40" width="9" height="5" rx="1.5" fill="#f97316" />
 </svg>

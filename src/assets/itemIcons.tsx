@@ -1,5 +1,4 @@
-import { useState } from 'react';
-import { PRINT_ORDER_MAP, type OrderId } from '../config/gameConfig';
+import type { OrderId } from '../config/gameConfig';
 
 export interface ItemIconProps {
   itemId: OrderId;
@@ -162,31 +161,10 @@ function renderGeometricSvg(itemId: OrderId, size: number | 'full', className: s
 }
 
 /**
- * Unified ItemIcon component for all 3D printed products.
- * Supports optional custom PNG overrides via `iconUrl` in `gameConfig.ts`
- * (e.g., `/icons/cable_clip.png`), automatically falling back to crisp inline SVGs.
+ * Unified SVG-first ItemIcon component for all 3D printed products.
+ * Shares exact geometry and colors with `src/assets/sprites/icon_*.svg` in Phaser.
  */
 export function ItemIcon({ itemId, size = 'full', className = '' }: ItemIconProps) {
-  const [imgFailed, setImgFailed] = useState(false);
-  const customUrl = PRINT_ORDER_MAP[itemId]?.iconUrl;
-
-  if (customUrl && !imgFailed) {
-    const imgSizeProps = size === 'full' ? {} : { width: size, height: size };
-    const imgClass =
-      size === 'full'
-        ? `w-full h-full object-contain shrink-0 ${className}`
-        : `object-contain shrink-0 ${className}`;
-    return (
-      <img
-        src={customUrl}
-        alt={PRINT_ORDER_MAP[itemId]?.name ?? itemId}
-        {...imgSizeProps}
-        onError={() => setImgFailed(true)}
-        className={imgClass}
-      />
-    );
-  }
-
   return renderGeometricSvg(itemId, size, className);
 }
 

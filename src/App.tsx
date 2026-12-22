@@ -9,6 +9,7 @@ import { RotateOverlay } from './components/RotateOverlay';
 import { StorageModal } from './components/StorageModal';
 import { TileUnlockPopover } from './components/TileUnlockPopover';
 import { TopHud } from './components/TopHud';
+import { ZoomControls } from './components/ZoomControls';
 import { useGameStore } from './store/gameStore';
 
 export function App() {
@@ -85,6 +86,7 @@ export function App() {
       <section className="game-shell relative bg-slate-900 overflow-hidden">
         <PhaserGame />
         <TopHud />
+        <ZoomControls />
         <OrderBoard />
         <BottomBar />
         <BuildCatalogDrawer />

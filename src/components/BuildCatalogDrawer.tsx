@@ -4,13 +4,30 @@ import {
   GRID_ROWS,
   MACHINES,
   getFacilityConfig,
+  getMaxPowerForLevel,
+  getRequiredLevelForPower,
+  getUsedPower,
 } from '../config/gameConfig';
 import { useGameStore } from '../store/gameStore';
-import { CoinIcon, PrinterIcon, RecyclerIcon } from './Icons';
+import { BoltIcon, CoinIcon, PrinterIcon, RecyclerIcon } from './Icons';
+
+function CadWorkstationIcon({ className = 'w-10 h-10' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
+      <rect x="10" y="12" width="44" height="30" rx="5" fill="#1e293b" stroke="#6366f1" strokeWidth="2.5" />
+      <polygon points="32,17 44,24 32,31 20,24" fill="#818cf8" fillOpacity="0.35" stroke="#a5b4fc" strokeWidth="1.8" />
+      <line x1="32" y1="31" x2="32" y2="39" stroke="#a5b4fc" strokeWidth="1.6" />
+      <rect x="26" y="42" width="12" height="5" fill="#475569" />
+      <rect x="18" y="47" width="28" height="4" rx="2" fill="#64748b" />
+    </svg>
+  );
+}
 
 export function BuildCatalogDrawer() {
   const open = useGameStore((s) => s.buildCatalogOpen);
   const coins = useGameStore((s) => s.coins);
+  const level = useGameStore((s) => s.level);
+  const grid = useGameStore((s) => s.grid);
   const facilityTier = useGameStore((s) => s.facilityTier);
   const unlockedTiles = useGameStore((s) => s.unlockedTiles);
   const setBuildMode = useGameStore((s) => s.setBuildMode);
@@ -23,6 +40,9 @@ export function BuildCatalogDrawer() {
   const unlockedCount = unlockedTiles.length;
   const isMaxed = unlockedCount >= totalTiles;
   const pct = Math.min(100, Math.round((unlockedCount / totalTiles) * 100));
+  const usedPower = getUsedPower(grid);
+  const maxPower = getMaxPowerForLevel(level);
+  const powerFull = usedPower >= maxPower;
 
   return (
     <aside
@@ -82,33 +102,49 @@ export function BuildCatalogDrawer() {
             </div>
           ) : (
             <p className="text-[10px] text-emerald-200/85 leading-snug">
-              Tap any adjacent cluttered tile on the floor to clear space.
+              Tap any adjacent locked tile on the floor to clear space.
             </p>
           )}
         </div>
 
-        {/* Divider Label */}
-        <div className="text-[10px] font-bold uppercase tracking-wider text-slate-500 px-0.5 pt-1">
-          Machines
+        {/* Divider Label + Power Capacity */}
+        <div className="flex items-center justify-between px-0.5 pt-1">
+          <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+            Machines
+          </span>
+          <span
+            className={`inline-flex items-center gap-0.5 text-[10px] font-extrabold tabular-nums ${
+              powerFull ? 'text-amber-300' : 'text-slate-400'
+            }`}
+          >
+            <BoltIcon className="w-3 h-3 shrink-0 text-amber-400" />
+            <span>
+              {usedPower} / {maxPower}W
+            </span>
+          </span>
         </div>
 
         {/* Machine Cards */}
         {BUILDABLE_MACHINE_TYPES.map((type) => {
           const cfg = MACHINES[type];
           const affordable = coins >= cfg.costCoins;
+          const powerNeeded = usedPower + cfg.powerDraw;
+          const powerBlocked = powerNeeded > maxPower;
+          const reqPowerLevel = getRequiredLevelForPower(powerNeeded);
+          const canBuild = affordable && !powerBlocked;
 
           return (
             <button
               key={type}
               type="button"
-              disabled={!affordable}
+              disabled={!canBuild}
               onClick={() => setBuildMode(type)}
               className={`w-full flex items-start gap-2.5 p-3 rounded-xl border text-left transition active:scale-[0.98] ${
-                affordable
+                canBuild
                   ? type === 'recycler'
                     ? 'bg-slate-800/95 hover:bg-slate-700/90 border-teal-500/50'
                     : 'bg-slate-800/95 hover:bg-slate-700/90 border-orange-500/50'
-                  : 'bg-slate-800/45 border-slate-800 cursor-not-allowed opacity-70'
+                  : 'bg-slate-800/45 border-slate-800 cursor-not-allowed opacity-75'
               }`}
             >
               {type === 'recycler' ? (
@@ -121,7 +157,7 @@ export function BuildCatalogDrawer() {
                 <div className="flex items-center justify-between gap-1.5">
                   <span
                     className={`text-xs font-extrabold truncate ${
-                      affordable ? 'text-slate-100' : 'text-slate-400'
+                      canBuild ? 'text-slate-100' : 'text-slate-400'
                     }`}
                   >
                     {cfg.label}
@@ -132,20 +168,60 @@ export function BuildCatalogDrawer() {
                   {cfg.description}
                 </p>
 
-                <div
-                  className={`inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-md text-[11px] font-extrabold ${
-                    affordable
-                      ? 'bg-amber-400/15 text-amber-300 border border-amber-400/35'
-                      : 'bg-rose-950/60 text-rose-400 border border-rose-500/30'
-                  }`}
-                >
-                  <CoinIcon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{cfg.costCoins}c</span>
+                <div className="flex items-center flex-wrap gap-1.5 mt-1.5">
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-extrabold ${
+                      affordable
+                        ? 'bg-amber-400/15 text-amber-300 border border-amber-400/35'
+                        : 'bg-rose-950/60 text-rose-400 border border-rose-500/30'
+                    }`}
+                  >
+                    <CoinIcon className="w-3.5 h-3.5 shrink-0" />
+                    <span>{cfg.costCoins}c</span>
+                  </span>
+
+                  <span
+                    className={`inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md text-[10px] font-extrabold tabular-nums border ${
+                      powerBlocked
+                        ? 'bg-rose-950/60 text-rose-400 border-rose-500/35'
+                        : 'bg-slate-900/80 text-amber-300 border-slate-700/80'
+                    }`}
+                  >
+                    <BoltIcon className="w-2.5 h-2.5 shrink-0 text-amber-400" />
+                    <span>{cfg.powerDraw}W</span>
+                  </span>
+
+                  {powerBlocked && (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-950/80 text-amber-300 border border-amber-500/40">
+                      Needs Lv. {reqPowerLevel} Power
+                    </span>
+                  )}
                 </div>
               </div>
             </button>
           );
         })}
+
+        {/* Locked Level-Gated Teaser Card: CAD Workstation (Lv. 5) */}
+        <div
+          className="w-full flex items-start gap-2.5 p-3 rounded-xl border border-indigo-500/30 bg-slate-900/65 opacity-80 select-none"
+          aria-disabled="true"
+        >
+          <CadWorkstationIcon className="w-10 h-10 shrink-0 mt-0.5 opacity-80" />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center justify-between gap-1.5">
+              <span className="text-xs font-extrabold text-indigo-200 truncate">
+                CAD Workstation
+              </span>
+            </div>
+            <p className="text-[10px] text-slate-400 leading-snug mt-0.5">
+              Design multi-part presets &amp; boost print reliability across the garage.
+            </p>
+            <div className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-indigo-950/75 text-indigo-300 border border-indigo-500/40">
+              Unlocks at Lv. 5 · Coming Soon
+            </div>
+          </div>
+        </div>
       </div>
     </aside>
   );

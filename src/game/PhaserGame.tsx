@@ -34,5 +34,12 @@ export function PhaserGame() {
     };
   }, []);
 
-  return <div id="phaser-root" ref={containerRef} className="absolute inset-0 w-full h-full" />;
+  return (
+    <div
+      id="phaser-root"
+      ref={containerRef}
+      className="absolute inset-0 w-full h-full touch-none select-none"
+      style={{ touchAction: 'none' }}
+    />
+  );
 }
