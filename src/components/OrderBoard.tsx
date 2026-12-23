@@ -33,6 +33,8 @@ export function OrderBoard() {
   const customBlueprints = useGameStore((s) => s.customBlueprints);
   const activeContracts = useGameStore((s) => s.activeContracts);
   const petgUnlocked = useGameStore((s) => s.petgUnlocked);
+  const tutorialCompleted = useGameStore((s) => s.tutorialCompleted);
+  const tutorialDismissed = useGameStore((s) => s.tutorialDismissed);
   const deliverContract = useGameStore((s) => s.deliverContract);
   const skipContract = useGameStore((s) => s.skipContract);
   const highlightDeliver = useGameStore(
@@ -229,7 +231,13 @@ export function OrderBoard() {
             const deliverable = canDeliverContract(contract, finishedInventory, customBlueprints);
             const isStlOnly = contract.orderKind === 'stl_only';
             const isCustomPrint = contract.orderKind === 'custom_print';
-            const flavorLine = getOrderFlavorLine(contract.id);
+            const isSingleCableClip =
+              contract.items.length === 1 &&
+              contract.items[0]?.orderId === 'cable_clip' &&
+              contract.items[0]?.qty === 1;
+            const isTutorialLockedStarter =
+              Boolean(contract.isStarterOrder) && !tutorialCompleted && !tutorialDismissed;
+            const flavorLine = contract.flavorText ?? getOrderFlavorLine(contract.id);
             const hasPetgItem = contract.items.some((req) =>
               req.blueprintId
                 ? CUSTOM_BLUEPRINT_MAP[req.blueprintId]?.material === 'petg'
@@ -253,16 +261,18 @@ export function OrderBoard() {
                           : 'bg-slate-800/85 border-slate-700/80'
                 }`}
               >
-                {/* Top-Right Cancel Order Button */}
-                <button
-                  type="button"
-                  onClick={() => skipContract(idx)}
-                  className="absolute top-1.5 right-1.5 w-5 h-5 rounded-md bg-rose-950/75 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/45 hover:border-rose-300 flex items-center justify-center transition active:scale-90 z-10"
-                  title="Cancel Order"
-                  aria-label="Cancel Order"
-                >
-                  <CloseXIcon className="w-3 h-3" />
-                </button>
+                {/* Top-Right Cancel Order Button (hidden on starter order while tutorial runs) */}
+                {!isTutorialLockedStarter && (
+                  <button
+                    type="button"
+                    onClick={() => skipContract(idx)}
+                    className="absolute top-1.5 right-1.5 w-5 h-5 rounded-md bg-rose-950/75 hover:bg-rose-500 text-rose-300 hover:text-white border border-rose-500/45 hover:border-rose-300 flex items-center justify-center transition active:scale-90 z-10"
+                    title="Cancel Order"
+                    aria-label="Cancel Order"
+                  >
+                    <CloseXIcon className="w-3 h-3" />
+                  </button>
+                )}
 
                 {/* Fixed-Width Customer Name & Rewards */}
                 <div className="flex items-start justify-between gap-1.5 pr-6">
@@ -304,9 +314,11 @@ export function OrderBoard() {
                     <span className="inline-flex items-center gap-0.5 text-amber-300">
                       <CoinIcon className="w-3 h-3" />+{contract.rewardCoins}
                     </span>
-                    <span className="inline-flex items-center gap-0.5 text-cyan-300">
-                      <GemIcon className="w-3 h-3" />+{contract.rewardGems}
-                    </span>
+                    {contract.rewardGems > 0 && (
+                      <span className="inline-flex items-center gap-0.5 text-cyan-300">
+                        <GemIcon className="w-3 h-3" />+{contract.rewardGems}
+                      </span>
+                    )}
                   </div>
                 </div>
 
@@ -386,9 +398,9 @@ export function OrderBoard() {
 
                   <button
                     type="button"
-                    data-tutorial-target={`order-send-${
-                      contract.items[0]?.orderId ?? contract.items[0]?.blueprintId ?? idx
-                    }`}
+                    data-tutorial-target={`order-send-${contract.id}`}
+                    data-tutorial-starter={contract.isStarterOrder ? 'true' : undefined}
+                    data-tutorial-cable-clip-single={isSingleCableClip ? 'true' : undefined}
                     data-tutorial-deliverable={deliverable ? 'true' : 'false'}
                     disabled={!deliverable}
                     onClick={() => deliverContract(idx)}
@@ -396,7 +408,17 @@ export function OrderBoard() {
                     aria-label={deliverable ? 'Deliver Order' : 'Order in progress'}
                     className={`w-8 sm:w-9 shrink-0 rounded-xl border flex items-center justify-center transition ${
                       deliverable
-                        ? highlightDeliver
+                        ? highlightDeliver &&
+                          (contract.isStarterOrder ||
+                            isSingleCableClip ||
+                            !activeContracts.some(
+                              (s) =>
+                                s.kind === 'active' &&
+                                (s.contract.isStarterOrder ||
+                                  (s.contract.items.length === 1 &&
+                                    s.contract.items[0]?.orderId === 'cable_clip' &&
+                                    s.contract.items[0]?.qty === 1)),
+                            ))
                           ? 'cursor-pointer bg-emerald-500 hover:bg-emerald-400 text-white border-amber-200 ring-2 ring-amber-300/95 animate-tutorial-ring shadow-md shadow-emerald-500/35 active:scale-95'
                           : 'cursor-pointer bg-emerald-500 hover:bg-emerald-400 text-white border-emerald-300/85 shadow-md shadow-emerald-500/25 active:scale-95'
                         : 'cursor-not-allowed bg-slate-900/75 text-slate-600 border-slate-700/60 opacity-75'

@@ -50,11 +50,19 @@ function machineAnchorToBox(anchor: TutorialAnchorRect | null, usePickup = false
 }
 
 function findMatchingRecipeElement(): Element | null {
-  const { activeContracts } = useGameStore.getState();
+  const { activeContracts, tutorialRewardClaimed } = useGameStore.getState();
+  // During initial onboarding, lock directly onto the Cable Clip recipe for the 1x Cable Clip starter order
+  if (!tutorialRewardClaimed) {
+    const cableClipEl = document.querySelector(
+      '[data-tutorial-target="recipe-cable_clip"]:not([disabled])',
+    );
+    if (cableClipEl) return cableClipEl;
+  }
   // Prefer an enabled recipe matching an active Customer Order requirement
   for (const slot of activeContracts) {
     if (slot.kind !== 'active') continue;
     for (const req of slot.contract.items) {
+      if (!req.orderId) continue;
       const el = document.querySelector(
         `[data-tutorial-target="recipe-${req.orderId}"]:not([disabled])`,
       );
@@ -111,6 +119,10 @@ function computeOverlayGeometry(stepId: string): OverlayGeometry | null {
     }
     case 'deliver_order': {
       const sendEl =
+        document.querySelector('[data-tutorial-target="order-send-starter_cable_clip_order"]') ??
+        document.querySelector('[data-tutorial-starter="true"]') ??
+        document.querySelector('[data-tutorial-cable-clip-single="true"][data-tutorial-deliverable="true"]') ??
+        document.querySelector('[data-tutorial-cable-clip-single="true"]') ??
         document.querySelector('[data-tutorial-deliverable="true"]') ??
         document.querySelector('[data-tutorial-target="orders-toggle"]');
       const end = domRectToBox(sendEl);

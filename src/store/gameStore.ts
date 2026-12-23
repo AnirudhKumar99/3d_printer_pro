@@ -119,6 +119,8 @@ export interface CustomerContract {
   rewardCoins: number;
   rewardGems: number;
   orderKind?: ContractOrderKind;
+  isStarterOrder?: boolean;
+  flavorText?: string;
   createdAt: number;
 }
 
@@ -412,11 +414,67 @@ function pickContractTemplate(
   };
 }
 
+function createStarterCableClipContract(): CustomerContract {
+  return {
+    id: 'starter_cable_clip_order',
+    templateId: 'starter_cable_clip',
+    customer: 'Uncle Gus',
+    items: [{ orderId: 'cable_clip', qty: 1 }],
+    rewardCoins: 25,
+    rewardGems: 0,
+    isStarterOrder: true,
+    flavorText: 'Quick test print!',
+    createdAt: Date.now(),
+  };
+}
+
+function isSingleCableClipContract(contract: CustomerContract): boolean {
+  return (
+    contract.items.length === 1 &&
+    contract.items[0]?.orderId === 'cable_clip' &&
+    contract.items[0]?.qty === 1
+  );
+}
+
+function ensureStarterCableClipSlot(
+  slots: ContractSlot[],
+  allowAnyDeliverable: boolean,
+  inventory: FinishedInventory,
+  customBlueprints: CustomBlueprintsStock,
+): ContractSlot[] {
+  const hasCableClipOrder = slots.some(
+    (s) =>
+      s.kind === 'active' &&
+      (s.contract.isStarterOrder || isSingleCableClipContract(s.contract)),
+  );
+  if (hasCableClipOrder) return slots;
+
+  if (allowAnyDeliverable) {
+    const hasDeliverable = slots.some(
+      (s) => s.kind === 'active' && canDeliverContract(s.contract, inventory, customBlueprints),
+    );
+    if (hasDeliverable) return slots;
+  }
+
+  const replaceIdx = slots.findIndex(
+    (s) =>
+      s.kind === 'cooldown' ||
+      (s.kind === 'active' && !canDeliverContract(s.contract, inventory, customBlueprints)),
+  );
+  const targetIdx = replaceIdx >= 0 ? replaceIdx : 0;
+  return slots.map((s, idx) =>
+    idx === targetIdx ? ({ kind: 'active', contract: createStarterCableClipContract() } as ContractSlot) : s,
+  );
+}
+
 function createInitialContracts(): ContractSlot[] {
-  const starterIds = ['desk_setup', 'plant_mom', 'gadget_reviewer'];
-  return starterIds.map((tplId) => {
+  const restIds = ['plant_mom', 'gadget_reviewer'];
+  const slots: ContractSlot[] = [
+    { kind: 'active', contract: createStarterCableClipContract() },
+  ];
+  for (const tplId of restIds) {
     const tpl = CONTRACT_TEMPLATES.find((t) => t.id === tplId) ?? CONTRACT_TEMPLATES[0];
-    return {
+    slots.push({
       kind: 'active',
       contract: {
         id: `c_${Date.now()}_${contractSeq++}`,
@@ -427,8 +485,9 @@ function createInitialContracts(): ContractSlot[] {
         rewardGems: tpl.rewardGems,
         createdAt: Date.now(),
       },
-    };
-  });
+    });
+  }
+  return slots;
 }
 
 function createEmptyGrid(): GridCell[][] {
@@ -651,6 +710,11 @@ function migrateContracts(
             rewardCoins: Math.max(0, Math.floor(candidate.contract.rewardCoins)),
             rewardGems: Math.max(0, Math.floor(candidate.contract.rewardGems)),
             orderKind: candidate.contract.orderKind ?? tplMeta?.orderKind,
+            isStarterOrder: Boolean(candidate.contract.isStarterOrder),
+            flavorText:
+              typeof candidate.contract.flavorText === 'string'
+                ? candidate.contract.flavorText
+                : undefined,
             createdAt:
               typeof candidate.contract.createdAt === 'number'
                 ? candidate.contract.createdAt
@@ -1460,6 +1524,14 @@ export const useGameStore = create<GameStore>((set, get) => {
       const state = get();
       const slot = state.activeContracts[slotIndex];
       if (!slot || slot.kind !== 'active') return false;
+      if (
+        !state.tutorialCompleted &&
+        !state.tutorialDismissed &&
+        slot.contract.isStarterOrder
+      ) {
+        soundEngine.play('errorBuzz');
+        return false;
+      }
 
       const readyAt = Date.now() + CONTRACT_SKIP_COOLDOWN_MS;
       const nextContracts = state.activeContracts.map((s, idx) =>
@@ -1774,16 +1846,28 @@ export const useGameStore = create<GameStore>((set, get) => {
 
       const nextIndex = expectedIdx + 1;
       const completed = nextIndex >= CORE_TUTORIAL_STEPS.length;
+      const nextStepId = CORE_TUTORIAL_STEPS[nextIndex]?.id;
+      const nextContracts =
+        nextStepId === 'deliver_order' && !state.tutorialRewardClaimed
+          ? ensureStarterCableClipSlot(
+              state.activeContracts,
+              false,
+              state.finishedInventory,
+              state.customBlueprints,
+            )
+          : state.activeContracts;
       const updated: GameState = {
         ...state,
         tutorialStepIndex: nextIndex,
         tutorialCompleted: completed,
+        activeContracts: nextContracts,
         activeTipId: null,
       };
       const savedAt = writePersistedState(updated);
       set({
         tutorialStepIndex: nextIndex,
         tutorialCompleted: completed,
+        activeContracts: nextContracts,
         activeTipId: null,
         lastSavedAt: savedAt,
       });
@@ -2010,6 +2094,12 @@ export const useGameStore = create<GameStore>((set, get) => {
 
     replayTutorial: () => {
       const state = get();
+      const nextContracts = ensureStarterCableClipSlot(
+        state.activeContracts,
+        state.tutorialRewardClaimed,
+        state.finishedInventory,
+        state.customBlueprints,
+      );
       const updated: GameState = {
         ...state,
         tutorialStepIndex: 0,
@@ -2017,6 +2107,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         tutorialDismissed: false,
         seenTips: [],
         activeTipId: null,
+        activeContracts: nextContracts,
         buildCatalogOpen: false,
         storageModalOpen: false,
         selectedMachineCoords: null,
@@ -2029,6 +2120,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         tutorialDismissed: false,
         seenTips: [],
         activeTipId: null,
+        activeContracts: nextContracts,
         buildCatalogOpen: false,
         storageModalOpen: false,
         selectedMachineCoords: null,
