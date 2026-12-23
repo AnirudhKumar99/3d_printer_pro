@@ -4,24 +4,13 @@ import {
   GRID_ROWS,
   MACHINES,
   getFacilityConfig,
+  getMachineBuildCost,
   getMaxPowerForLevel,
   getRequiredLevelForPower,
   getUsedPower,
 } from '../config/gameConfig';
 import { useGameStore } from '../store/gameStore';
-import { BoltIcon, CoinIcon, PrinterIcon, RecyclerIcon } from './Icons';
-
-function CadWorkstationIcon({ className = 'w-10 h-10' }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 64 64" fill="none" className={className} aria-hidden="true">
-      <rect x="10" y="12" width="44" height="30" rx="5" fill="#1e293b" stroke="#6366f1" strokeWidth="2.5" />
-      <polygon points="32,17 44,24 32,31 20,24" fill="#818cf8" fillOpacity="0.35" stroke="#a5b4fc" strokeWidth="1.8" />
-      <line x1="32" y1="31" x2="32" y2="39" stroke="#a5b4fc" strokeWidth="1.6" />
-      <rect x="26" y="42" width="12" height="5" fill="#475569" />
-      <rect x="18" y="47" width="28" height="4" rx="2" fill="#64748b" />
-    </svg>
-  );
-}
+import { BoltIcon, CadWorkstationIcon, CoinIcon, PrinterIcon, RecyclerIcon } from './Icons';
 
 export function BuildCatalogDrawer() {
   const open = useGameStore((s) => s.buildCatalogOpen);
@@ -127,28 +116,42 @@ export function BuildCatalogDrawer() {
         {/* Machine Cards */}
         {BUILDABLE_MACHINE_TYPES.map((type) => {
           const cfg = MACHINES[type];
-          const affordable = coins >= cfg.costCoins;
+          let existingCount = 0;
+          for (const row of grid) {
+            for (const cell of row) {
+              if (cell?.type === type) existingCount += 1;
+            }
+          }
+          const buildCost = getMachineBuildCost(type, existingCount);
+          const minLv = cfg.minLevel ?? 1;
+          const levelLocked = level < minLv;
+          const affordable = coins >= buildCost;
           const powerNeeded = usedPower + cfg.powerDraw;
           const powerBlocked = powerNeeded > maxPower;
           const reqPowerLevel = getRequiredLevelForPower(powerNeeded);
-          const canBuild = affordable && !powerBlocked;
+          const canBuild = !levelLocked && affordable && !powerBlocked;
 
           return (
             <button
               key={type}
               type="button"
+              data-tutorial-target={type === 'cad_workstation' ? 'cad-workstation-card' : undefined}
               disabled={!canBuild}
               onClick={() => setBuildMode(type)}
               className={`w-full flex items-start gap-2.5 p-3 rounded-xl border text-left transition active:scale-[0.98] ${
                 canBuild
                   ? type === 'recycler'
                     ? 'bg-slate-800/95 hover:bg-slate-700/90 border-teal-500/50'
-                    : 'bg-slate-800/95 hover:bg-slate-700/90 border-orange-500/50'
+                    : type === 'cad_workstation'
+                      ? 'bg-slate-800/95 hover:bg-slate-700/90 border-cyan-500/55'
+                      : 'bg-slate-800/95 hover:bg-slate-700/90 border-orange-500/50'
                   : 'bg-slate-800/45 border-slate-800 cursor-not-allowed opacity-75'
               }`}
             >
               {type === 'recycler' ? (
                 <RecyclerIcon className="w-10 h-10 shrink-0 mt-0.5" />
+              ) : type === 'cad_workstation' ? (
+                <CadWorkstationIcon className="w-10 h-10 shrink-0 mt-0.5" />
               ) : (
                 <PrinterIcon className="w-10 h-10 shrink-0 mt-0.5" />
               )}
@@ -177,7 +180,7 @@ export function BuildCatalogDrawer() {
                     }`}
                   >
                     <CoinIcon className="w-3.5 h-3.5 shrink-0" />
-                    <span>{cfg.costCoins}c</span>
+                    <span>{buildCost}c</span>
                   </span>
 
                   <span
@@ -191,37 +194,20 @@ export function BuildCatalogDrawer() {
                     <span>{cfg.powerDraw}W</span>
                   </span>
 
-                  {powerBlocked && (
+                  {levelLocked ? (
+                    <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-cyan-950/80 text-cyan-300 border border-cyan-500/40">
+                      Req. Lv. {minLv}
+                    </span>
+                  ) : powerBlocked ? (
                     <span className="inline-flex items-center px-1.5 py-0.5 rounded-md text-[10px] font-extrabold bg-amber-950/80 text-amber-300 border border-amber-500/40">
                       Needs Lv. {reqPowerLevel} Power
                     </span>
-                  )}
+                  ) : null}
                 </div>
               </div>
             </button>
           );
         })}
-
-        {/* Locked Level-Gated Teaser Card: CAD Workstation (Lv. 5) */}
-        <div
-          className="w-full flex items-start gap-2.5 p-3 rounded-xl border border-indigo-500/30 bg-slate-900/65 opacity-80 select-none"
-          aria-disabled="true"
-        >
-          <CadWorkstationIcon className="w-10 h-10 shrink-0 mt-0.5 opacity-80" />
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center justify-between gap-1.5">
-              <span className="text-xs font-extrabold text-indigo-200 truncate">
-                CAD Workstation
-              </span>
-            </div>
-            <p className="text-[10px] text-slate-400 leading-snug mt-0.5">
-              Design multi-part presets &amp; boost print reliability across the garage.
-            </p>
-            <div className="inline-flex items-center gap-1 mt-1.5 px-2 py-0.5 rounded-md text-[10px] font-extrabold bg-indigo-950/75 text-indigo-300 border border-indigo-500/40">
-              Unlocks at Lv. 5 · Coming Soon
-            </div>
-          </div>
-        </div>
       </div>
     </aside>
   );

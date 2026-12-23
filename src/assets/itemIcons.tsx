@@ -1,4 +1,4 @@
-import type { OrderId } from '../config/gameConfig';
+import type { CustomBlueprintId, OrderId } from '../config/gameConfig';
 
 export interface ItemIconProps {
   itemId: OrderId;
@@ -157,6 +157,134 @@ function renderGeometricSvg(itemId: OrderId, size: number | 'full', className: s
           <circle cx="32" cy="32" r="2.6" fill="#0f172a" />
         </svg>
       );
+
+    case 'custom_bracket':
+      return (
+        <svg viewBox="8 8 48 48" {...sizeProps} className={svgClass} aria-hidden="true">
+          <polygon points="14,14 28,14 28,38 50,38 50,50 14,50" fill="#06b6d4" />
+          <polygon points="14,14 28,14 28,22 14,22" fill="#67e8f9" />
+          <polygon points="28,38 50,38 50,44 28,44" fill="#22d3ee" />
+          <polygon points="14,14 19,14 19,50 14,50" fill="#a5f3fc" fillOpacity="0.55" />
+          <polygon points="28,26 40,38 28,38" fill="#0891b2" />
+          <circle cx="21" cy="21" r="2.6" fill="#0f172a" />
+          <circle cx="42" cy="44" r="2.6" fill="#0f172a" />
+        </svg>
+      );
+
+    case 'custom_gearbox':
+      return (
+        <svg viewBox="6 6 52 52" {...sizeProps} className={svgClass} aria-hidden="true">
+          <circle cx="32" cy="32" r="20" fill="#0284c7" />
+          <circle cx="32" cy="32" r="15" fill="#38bdf8" />
+          <circle cx="32" cy="32" r="10" fill="#0f172a" />
+          <circle cx="32" cy="32" r="4.5" fill="#bae6fd" />
+          <circle cx="32" cy="23" r="3" fill="#7dd3fc" />
+          <circle cx="24" cy="37" r="3" fill="#7dd3fc" />
+          <circle cx="40" cy="37" r="3" fill="#7dd3fc" />
+          <rect x="29" y="8" width="6" height="5" rx="1" fill="#7dd3fc" />
+          <rect x="29" y="51" width="6" height="5" rx="1" fill="#0369a1" />
+          <rect x="8" y="29" width="5" height="6" rx="1" fill="#7dd3fc" />
+          <rect x="51" y="29" width="5" height="6" rx="1" fill="#0369a1" />
+        </svg>
+      );
+
+    case 'custom_enclosure':
+      return (
+        <svg viewBox="8 8 48 48" {...sizeProps} className={svgClass} aria-hidden="true">
+          <polygon points="32,10 52,20 32,30 12,20" fill="#fcd34d" />
+          <polygon points="12,20 32,30 32,52 12,42" fill="#f59e0b" />
+          <polygon points="32,30 52,20 52,42 32,52" fill="#b45309" />
+          <circle cx="42" cy="35" r="4.5" fill="#0f172a" />
+          <circle cx="42" cy="35" r="2.2" fill="#38bdf8" />
+          <line x1="25" y1="18" x2="35" y2="23" stroke="#92400e" strokeWidth="2" strokeLinecap="round" />
+          <line x1="30" y1="15" x2="40" y2="20" stroke="#92400e" strokeWidth="2" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'custom_drone_pod':
+      return (
+        <svg viewBox="8 10 48 44" {...sizeProps} className={svgClass} aria-hidden="true">
+          <path d="M12 43 Q19 16 37 16 L53 28 Q48 44 30 46 Z" fill="#f43f5e" />
+          <path d="M12 43 Q19 16 37 16 L33 31 L12 43 Z" fill="#fda4af" />
+          <path d="M33 31 L53 28 Q48 44 30 46 Z" fill="#be123c" />
+          <polygon points="35,23 47,29 41,34 32,29" fill="#0f172a" />
+          <line x1="36" y1="25" x2="44" y2="29" stroke="#38bdf8" strokeWidth="1.8" strokeLinecap="round" />
+        </svg>
+      );
+  }
+}
+
+export interface BlueprintIconProps {
+  blueprintId: CustomBlueprintId;
+  size?: number | 'full';
+  className?: string;
+}
+
+/**
+ * Wireframe .STL Blueprint SVG icons for CAD Workstation, Printer Custom tab, and .STL orders.
+ * Matches `src/assets/sprites/icon_stl_*.svg` in Phaser.
+ */
+export function BlueprintIcon({ blueprintId, size = 'full', className = '' }: BlueprintIconProps) {
+  const sizeProps = size === 'full' ? {} : { width: size, height: size };
+  const svgClass = size === 'full' ? `w-full h-full block shrink-0 ${className}` : `shrink-0 ${className}`;
+
+  switch (blueprintId) {
+    case 'stl_bracket':
+      return (
+        <svg viewBox="4 4 56 56" {...sizeProps} className={svgClass} aria-hidden="true">
+          <rect x="6" y="6" width="52" height="52" rx="10" fill="#082f49" stroke="#22d3ee" strokeWidth="2" strokeDasharray="4 3" />
+          <line x1="18" y1="12" x2="18" y2="52" stroke="#0e7490" strokeWidth="1" />
+          <line x1="32" y1="12" x2="32" y2="52" stroke="#0e7490" strokeWidth="1" />
+          <line x1="46" y1="12" x2="46" y2="52" stroke="#0e7490" strokeWidth="1" />
+          <line x1="12" y1="24" x2="52" y2="24" stroke="#0e7490" strokeWidth="1" />
+          <line x1="12" y1="40" x2="52" y2="40" stroke="#0e7490" strokeWidth="1" />
+          <polygon points="16,18 28,18 28,36 48,36 48,48 16,48" fill="#22d3ee" fillOpacity="0.16" stroke="#67e8f9" strokeWidth="2.5" strokeLinejoin="round" />
+          <line x1="16" y1="36" x2="28" y2="48" stroke="#22d3ee" strokeWidth="1.5" />
+          <circle cx="22" cy="24" r="2.2" fill="none" stroke="#a5f3fc" strokeWidth="1.6" />
+          <circle cx="40" cy="42" r="2.2" fill="none" stroke="#a5f3fc" strokeWidth="1.6" />
+        </svg>
+      );
+
+    case 'stl_gearbox':
+      return (
+        <svg viewBox="4 4 56 56" {...sizeProps} className={svgClass} aria-hidden="true">
+          <rect x="6" y="6" width="52" height="52" rx="10" fill="#082f49" stroke="#38bdf8" strokeWidth="2" strokeDasharray="4 3" />
+          <line x1="12" y1="32" x2="52" y2="32" stroke="#0e7490" strokeWidth="1" />
+          <line x1="32" y1="12" x2="32" y2="52" stroke="#0e7490" strokeWidth="1" />
+          <circle cx="32" cy="32" r="15" fill="#38bdf8" fillOpacity="0.15" stroke="#7dd3fc" strokeWidth="2.4" strokeDasharray="5 3" />
+          <circle cx="32" cy="32" r="9" fill="none" stroke="#38bdf8" strokeWidth="2" />
+          <circle cx="32" cy="32" r="3.5" fill="none" stroke="#bae6fd" strokeWidth="1.8" />
+          <line x1="32" y1="13" x2="32" y2="17" stroke="#bae6fd" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="32" y1="47" x2="32" y2="51" stroke="#bae6fd" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="13" y1="32" x2="17" y2="32" stroke="#bae6fd" strokeWidth="2.5" strokeLinecap="round" />
+          <line x1="47" y1="32" x2="51" y2="32" stroke="#bae6fd" strokeWidth="2.5" strokeLinecap="round" />
+        </svg>
+      );
+
+    case 'stl_enclosure':
+      return (
+        <svg viewBox="4 4 56 56" {...sizeProps} className={svgClass} aria-hidden="true">
+          <rect x="6" y="6" width="52" height="52" rx="10" fill="#271c09" stroke="#f59e0b" strokeWidth="2" strokeDasharray="4 3" />
+          <line x1="12" y1="24" x2="52" y2="24" stroke="#78350f" strokeWidth="1" />
+          <line x1="12" y1="40" x2="52" y2="40" stroke="#78350f" strokeWidth="1" />
+          <polygon points="32,14 48,22 48,42 32,50 16,42 16,22" fill="#f59e0b" fillOpacity="0.16" stroke="#fcd34d" strokeWidth="2.3" strokeLinejoin="round" />
+          <polyline points="16,22 32,30 48,22" fill="none" stroke="#fbbf24" strokeWidth="2" />
+          <line x1="32" y1="30" x2="32" y2="50" stroke="#fbbf24" strokeWidth="2" />
+          <circle cx="40" cy="36" r="2.5" fill="none" stroke="#fde68a" strokeWidth="1.8" />
+        </svg>
+      );
+
+    case 'stl_drone_pod':
+      return (
+        <svg viewBox="4 4 56 56" {...sizeProps} className={svgClass} aria-hidden="true">
+          <rect x="6" y="6" width="52" height="52" rx="10" fill="#2b0d17" stroke="#fb7185" strokeWidth="2" strokeDasharray="4 3" />
+          <line x1="12" y1="32" x2="52" y2="32" stroke="#881337" strokeWidth="1" />
+          <line x1="32" y1="12" x2="32" y2="52" stroke="#881337" strokeWidth="1" />
+          <path d="M14 42 Q20 18 36 18 L50 28 Q46 42 30 44 Z" fill="#fb7185" fillOpacity="0.18" stroke="#fda4af" strokeWidth="2.3" strokeLinejoin="round" />
+          <path d="M24 32 Q32 24 44 29" fill="none" stroke="#fecdd3" strokeWidth="1.8" strokeLinecap="round" />
+          <line x1="22" y1="42" x2="32" y2="20" stroke="#fb7185" strokeWidth="1.4" />
+        </svg>
+      );
   }
 }
 
@@ -175,4 +303,16 @@ export const ITEM_PHASER_TEXTURE_KEYS: Record<OrderId, string> = {
   phone_stand: 'icon_phone_stand',
   car_phone_mount: 'icon_car_mount',
   drone_frame: 'icon_drone_frame',
+  custom_bracket: 'icon_custom_bracket',
+  custom_gearbox: 'icon_custom_gearbox',
+  custom_enclosure: 'icon_custom_enclosure',
+  custom_drone_pod: 'icon_custom_drone_pod',
+};
+
+/** Map each CustomBlueprintId to its matching Phaser texture key for CAD pickup bubbles */
+export const BLUEPRINT_PHASER_TEXTURE_KEYS: Record<CustomBlueprintId, string> = {
+  stl_bracket: 'icon_stl_bracket',
+  stl_gearbox: 'icon_stl_gearbox',
+  stl_enclosure: 'icon_stl_enclosure',
+  stl_drone_pod: 'icon_stl_drone_pod',
 };

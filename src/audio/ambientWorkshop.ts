@@ -13,11 +13,16 @@ function randomDelayMs(): number {
   );
 }
 
-function getActiveMachineCounts(): { workingPrinters: number; workingExtruders: number } {
+function getActiveMachineCounts(): {
+  workingPrinters: number;
+  workingExtruders: number;
+  workingCadStations: number;
+} {
   const { grid } = useGameStore.getState();
   const now = Date.now();
   let workingPrinters = 0;
   let workingExtruders = 0;
+  let workingCadStations = 0;
 
   for (let r = 0; r < GRID_ROWS; r++) {
     for (let c = 0; c < GRID_COLS; c++) {
@@ -26,17 +31,23 @@ function getActiveMachineCounts(): { workingPrinters: number; workingExtruders: 
       if (now < cell.job.startedAt + cell.job.durationMs) {
         if (cell.type === 'printer') {
           workingPrinters += 1;
+        } else if (cell.type === 'cad_workstation') {
+          workingCadStations += 1;
         } else {
           workingExtruders += 1;
         }
       }
     }
   }
-  return { workingPrinters, workingExtruders };
+  return { workingPrinters, workingExtruders, workingCadStations };
 }
 
-function pickAmbientSound(workingPrinters: number, workingExtruders: number): SoundId | null {
-  if (workingPrinters === 0 && workingExtruders === 0) return null;
+function pickAmbientSound(
+  workingPrinters: number,
+  workingExtruders: number,
+  workingCadStations: number,
+): SoundId | null {
+  if (workingPrinters === 0 && workingExtruders === 0 && workingCadStations === 0) return null;
 
   const pool: SoundId[] = [];
   if (workingPrinters > 0) {
@@ -44,6 +55,9 @@ function pickAmbientSound(workingPrinters: number, workingExtruders: number): So
   }
   if (workingExtruders > 0) {
     pool.push('ambientExtruderPurr', 'ambientExtruderPurr', 'ambientSpoolClick', 'ambientFanBreath');
+  }
+  if (workingCadStations > 0) {
+    pool.push('ambientCadTick', 'ambientCadTick', 'ambientFanBreath');
   }
   return pool[Math.floor(Math.random() * pool.length)];
 }
@@ -76,8 +90,8 @@ export function startAmbientWorkshop(): () => void {
       timerId = null;
       if (stopped || document.visibilityState === 'hidden') return;
       if (!soundEngine.isMuted()) {
-        const { workingPrinters, workingExtruders } = getActiveMachineCounts();
-        const soundId = pickAmbientSound(workingPrinters, workingExtruders);
+        const { workingPrinters, workingExtruders, workingCadStations } = getActiveMachineCounts();
+        const soundId = pickAmbientSound(workingPrinters, workingExtruders, workingCadStations);
         if (soundId) {
           soundEngine.play(soundId);
         }

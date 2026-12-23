@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Solid faceted planetary gearbox -->
+  <circle cx="32" cy="32" r="20" fill="#0284c7" />
+  <circle cx="32" cy="32" r="15" fill="#38bdf8" />
+  <circle cx="32" cy="32" r="10" fill="#0f172a" />
+  <!-- Sun gear + 3 planet gears -->
+  <circle cx="32" cy="32" r="4.5" fill="#bae6fd" />
+  <circle cx="32" cy="23" r="3" fill="#7dd3fc" />
+  <circle cx="24" cy="37" r="3" fill="#7dd3fc" />
+  <circle cx="40" cy="37" r="3" fill="#7dd3fc" />
+  <!-- Outer teeth accents -->
+  <rect x="29" y="8" width="6" height="5" rx="1" fill="#7dd3fc" />
+  <rect x="29" y="51" width="6" height="5" rx="1" fill="#0369a1" />
+  <rect x="8" y="29" width="5" height="6" rx="1" fill="#7dd3fc" />
+  <rect x="51" y="29" width="5" height="6" rx="1" fill="#0369a1" />
+</svg>

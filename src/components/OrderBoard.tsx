@@ -1,13 +1,17 @@
 import { useEffect, useState } from 'react';
-import { PRINT_ORDER_MAP, PRINT_ORDERS } from '../config/gameConfig';
+import {
+  CUSTOM_BLUEPRINT_MAP,
+  PRINT_ORDER_MAP,
+  STANDARD_PRINT_ORDERS,
+} from '../config/gameConfig';
 import { CORE_TUTORIAL_STEPS } from '../config/tutorialConfig';
-import { ItemIcon } from '../assets/itemIcons';
+import { BlueprintIcon, ItemIcon } from '../assets/itemIcons';
 import {
   canDeliverContract,
   formatDurationCompact,
   useGameStore,
 } from '../store/gameStore';
-import { CloseXIcon, CoinIcon, GemIcon, TrophyCubeIcon } from './Icons';
+import { CloseXIcon, CoinIcon, GemIcon, StlBadgeIcon, TrophyCubeIcon } from './Icons';
 
 function SendIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
@@ -25,6 +29,7 @@ function isCompactViewport(): boolean {
 
 export function OrderBoard() {
   const finishedInventory = useGameStore((s) => s.finishedInventory);
+  const customBlueprints = useGameStore((s) => s.customBlueprints);
   const activeContracts = useGameStore((s) => s.activeContracts);
   const petgUnlocked = useGameStore((s) => s.petgUnlocked);
   const deliverContract = useGameStore((s) => s.deliverContract);
@@ -71,10 +76,10 @@ export function OrderBoard() {
     return () => window.clearInterval(id);
   }, [hasCooldown]);
 
-  const visibleOrders = PRINT_ORDERS.filter((o) => petgUnlocked || o.material === 'pla');
+  const visibleOrders = STANDARD_PRINT_ORDERS.filter((o) => petgUnlocked || o.material === 'pla');
   const activeCount = activeContracts.filter((s) => s.kind === 'active').length;
   const anyDeliverable = activeContracts.some(
-    (s) => s.kind === 'active' && canDeliverContract(s.contract, finishedInventory),
+    (s) => s.kind === 'active' && canDeliverContract(s.contract, finishedInventory, customBlueprints),
   );
 
   // Collapsed floating toggle pill on mobile/compact screens
@@ -220,9 +225,15 @@ export function OrderBoard() {
             }
 
             const contract = slot.contract;
-            const deliverable = canDeliverContract(contract, finishedInventory);
-            const hasPetgItem = contract.items.some(
-              (req) => PRINT_ORDER_MAP[req.orderId]?.material === 'petg',
+            const deliverable = canDeliverContract(contract, finishedInventory, customBlueprints);
+            const isStlOnly = contract.orderKind === 'stl_only';
+            const isCustomPrint = contract.orderKind === 'custom_print';
+            const hasPetgItem = contract.items.some((req) =>
+              req.blueprintId
+                ? CUSTOM_BLUEPRINT_MAP[req.blueprintId]?.material === 'petg'
+                : req.orderId
+                  ? PRINT_ORDER_MAP[req.orderId]?.material === 'petg'
+                  : false,
             );
 
             return (
@@ -231,9 +242,13 @@ export function OrderBoard() {
                 className={`relative rounded-xl border p-2.5 flex flex-col gap-2 transition select-none ${
                   deliverable
                     ? 'bg-emerald-950/40 border-emerald-500/80 shadow-[0_0_18px_rgba(16,185,129,0.18)]'
-                    : hasPetgItem
-                      ? 'bg-purple-950/25 border-purple-500/45'
-                      : 'bg-slate-800/85 border-slate-700/80'
+                    : isStlOnly
+                      ? 'bg-cyan-950/25 border-cyan-500/45'
+                      : isCustomPrint
+                        ? 'bg-sky-950/25 border-sky-400/50'
+                        : hasPetgItem
+                          ? 'bg-purple-950/25 border-purple-500/45'
+                          : 'bg-slate-800/85 border-slate-700/80'
                 }`}
               >
                 {/* Top-Right Cancel Order Button */}
@@ -256,11 +271,24 @@ export function OrderBoard() {
                     >
                       {contract.customer}
                     </div>
-                    {hasPetgItem && (
-                      <span className="inline-block mt-0.5 text-[8px] font-extrabold uppercase tracking-wider px-1 py-0.2 rounded bg-purple-500/25 text-purple-300 border border-purple-500/40">
-                        PETG Order
-                      </span>
-                    )}
+                    <div className="flex items-center flex-wrap gap-1 mt-0.5">
+                      {isStlOnly && (
+                        <span className="inline-flex items-center gap-0.5 text-[8px] font-extrabold uppercase tracking-wider px-1 py-0.2 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-400/45">
+                          <StlBadgeIcon className="w-2.5 h-2.5 shrink-0" />
+                          <span>.STL · 0 Barn</span>
+                        </span>
+                      )}
+                      {isCustomPrint && (
+                        <span className="inline-flex items-center gap-0.5 text-[8px] font-extrabold uppercase tracking-wider px-1 py-0.2 rounded bg-sky-500/20 text-sky-200 border border-sky-400/45">
+                          <span>CAD → Print · 2.5×</span>
+                        </span>
+                      )}
+                      {hasPetgItem && !isStlOnly && (
+                        <span className="inline-block text-[8px] font-extrabold uppercase tracking-wider px-1 py-0.2 rounded bg-purple-500/25 text-purple-300 border border-purple-500/40">
+                          PETG
+                        </span>
+                      )}
+                    </div>
                   </div>
                   <div className="shrink-0 flex items-center gap-1.5 text-[10px] font-extrabold whitespace-nowrap pt-0.5">
                     <span className="inline-flex items-center gap-0.5 text-amber-300">
@@ -276,6 +304,41 @@ export function OrderBoard() {
                 <div className="flex items-stretch gap-1.5">
                   <div className="flex-1 min-w-0 grid grid-cols-3 gap-1.5">
                     {contract.items.map((req) => {
+                      if (req.blueprintId) {
+                        const bp = CUSTOM_BLUEPRINT_MAP[req.blueprintId];
+                        const have = customBlueprints[req.blueprintId]?.count ?? 0;
+                        const met = have >= req.qty;
+                        return (
+                          <div
+                            key={req.blueprintId}
+                            title={`${bp.name} — ${have} / ${req.qty}`}
+                            aria-label={`${bp.name}: ${have} of ${req.qty}`}
+                            className={`group relative aspect-square rounded-xl border flex items-center justify-center p-1 transition overflow-hidden ${
+                              met
+                                ? 'bg-emerald-950/55 border-emerald-500/75 shadow-[inset_0_0_12px_rgba(16,185,129,0.16)]'
+                                : 'bg-slate-900/80 border-cyan-700/60 hover:border-cyan-400/90'
+                            }`}
+                          >
+                            <BlueprintIcon blueprintId={req.blueprintId} />
+                            <span
+                              className={`absolute bottom-1 right-1 px-1 py-0.5 rounded-md text-[9px] leading-none font-extrabold tabular-nums border z-20 ${
+                                met
+                                  ? 'bg-emerald-500/95 text-slate-950 border-emerald-300/80'
+                                  : 'bg-slate-950/90 text-cyan-200 border-cyan-700/90'
+                              }`}
+                            >
+                              {Math.min(have, req.qty)}/{req.qty}
+                            </span>
+                            <div className="pointer-events-none opacity-0 group-hover:opacity-100 transition-opacity duration-150 absolute inset-0 rounded-[11px] bg-slate-950/88 backdrop-blur-[2px] flex items-center justify-center p-1 pb-4 text-center z-10">
+                              <span className="text-[9px] font-extrabold leading-tight text-cyan-100">
+                                {bp.shortName}
+                              </span>
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      if (!req.orderId) return null;
                       const cfg = PRINT_ORDER_MAP[req.orderId];
                       const have = finishedInventory[req.orderId] ?? 0;
                       const met = have >= req.qty;
@@ -313,7 +376,9 @@ export function OrderBoard() {
 
                   <button
                     type="button"
-                    data-tutorial-target={`order-send-${contract.items[0]?.orderId ?? idx}`}
+                    data-tutorial-target={`order-send-${
+                      contract.items[0]?.orderId ?? contract.items[0]?.blueprintId ?? idx
+                    }`}
                     data-tutorial-deliverable={deliverable ? 'true' : 'false'}
                     disabled={!deliverable}
                     onClick={() => deliverContract(idx)}

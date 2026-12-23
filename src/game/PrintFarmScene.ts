@@ -1,8 +1,13 @@
 import Phaser from 'phaser';
 import {
+  BLUEPRINT_PHASER_TEXTURE_KEYS,
+  ITEM_PHASER_TEXTURE_KEYS,
+} from '../assets/itemIcons';
+import {
   GRID_COLS,
   GRID_ROWS,
   MATERIAL_META,
+  MAX_CAD_STATION_LEVEL,
   MAX_MACHINE_LEVEL,
   TILE_H,
   TILE_W,
@@ -12,6 +17,7 @@ import {
   isTileUnlocked,
   parseTileKey,
   tileHasClutter,
+  type CustomBlueprintId,
   type FilamentMaterial,
   type MachineType,
   type OrderId,
@@ -78,13 +84,12 @@ function getPickupTextureKey(entity: MachineEntity): string {
   if (entity.type === 'recycler') {
     return entity.job?.material === 'petg' ? TEXTURE_KEYS.spoolPetg : TEXTURE_KEYS.spool;
   }
+  if (entity.type === 'cad_workstation') {
+    const bpId: CustomBlueprintId | undefined = entity.job?.blueprintId;
+    return bpId ? BLUEPRINT_PHASER_TEXTURE_KEYS[bpId] : TEXTURE_KEYS.stlBracket;
+  }
   const orderId: OrderId | undefined = entity.job?.orderId;
-  if (orderId === 'cable_clip') return TEXTURE_KEYS.cableClip;
-  if (orderId === 'mini_planter') return TEXTURE_KEYS.miniPlanter;
-  if (orderId === 'phone_stand') return TEXTURE_KEYS.phoneStand;
-  if (orderId === 'car_phone_mount') return TEXTURE_KEYS.carMount;
-  if (orderId === 'drone_frame') return TEXTURE_KEYS.droneFrame;
-  return TEXTURE_KEYS.finishedPrint;
+  return orderId ? ITEM_PHASER_TEXTURE_KEYS[orderId] : TEXTURE_KEYS.finishedPrint;
 }
 
 export class PrintFarmScene extends Phaser.Scene {
@@ -1454,7 +1459,11 @@ export class PrintFarmScene extends Phaser.Scene {
 
   private createMachineVisual(entity: MachineEntity): MachineVisual {
     const isRecycler = entity.type === 'recycler';
-    const texKey = isRecycler ? TEXTURE_KEYS.recycler : TEXTURE_KEYS.printer;
+    const texKey = isRecycler
+      ? TEXTURE_KEYS.recycler
+      : entity.type === 'cad_workstation'
+        ? TEXTURE_KEYS.cadWorkstation
+        : TEXTURE_KEYS.printer;
     const pickupKey = getPickupTextureKey(entity);
     const originY = isRecycler ? 80 / 112 : 92 / 124;
 
@@ -1616,7 +1625,7 @@ export class PrintFarmScene extends Phaser.Scene {
 
   private drawLevelBadge(v: MachineVisual): void {
     v.levelBadgeBg.clear();
-    if (v.type !== 'printer' || v.level < 2) {
+    if ((v.type !== 'printer' && v.type !== 'cad_workstation') || v.level < 2) {
       v.levelBadgeBg.setVisible(false);
       v.levelBadgeText.setVisible(false);
       return;
@@ -1625,9 +1634,10 @@ export class PrintFarmScene extends Phaser.Scene {
     const pos = this.isoToScreen(v.row, v.col);
     const bx = pos.x + 28 * s;
     const by = pos.y + 8 * s;
-    const isMax = v.level >= MAX_MACHINE_LEVEL;
-    const bgHex = isMax ? 0xf59e0b : 0xc2410c;
-    const borderHex = isMax ? 0xfef08a : 0xfdba74;
+    const isCad = v.type === 'cad_workstation';
+    const isMax = isCad ? v.level >= MAX_CAD_STATION_LEVEL : v.level >= MAX_MACHINE_LEVEL;
+    const bgHex = isCad ? (isMax ? 0x06b6d4 : 0x0e7490) : isMax ? 0xf59e0b : 0xc2410c;
+    const borderHex = isCad ? (isMax ? 0xa5f3fc : 0x67e8f9) : isMax ? 0xfef08a : 0xfdba74;
     const w = 28 * s;
     const h = 15 * s;
     const radius = Math.max(1.5, 4 * s);
@@ -1650,7 +1660,13 @@ export class PrintFarmScene extends Phaser.Scene {
     const pos = this.isoToScreen(v.row, v.col);
     const headOffsetY = (v.type === 'recycler' ? 78 : 90) * s;
     const dotY = pos.y - headOffsetY + 2 * s;
-    const dotColor = isFailed ? 0xef4444 : v.type === 'recycler' ? 0x2dd4bf : 0xfb923c;
+    const dotColor = isFailed
+      ? 0xef4444
+      : v.type === 'recycler'
+        ? 0x2dd4bf
+        : v.type === 'cad_workstation'
+          ? 0x22d3ee
+          : 0xfb923c;
     const bgR = (isFailed ? 8 : 7.5) * s;
     const fgR = (isFailed ? 5.2 : 4.8) * s;
 
@@ -2047,6 +2063,7 @@ export class PrintFarmScene extends Phaser.Scene {
     const usedNow = getUsedStorage(barnState.filament, barnState.finishedInventory);
     const pendingYield = entity.job ? 1 : 0;
     const isBlockedFull =
+      entity.type !== 'cad_workstation' &&
       status === 'ready' &&
       (storageFull || usedNow + pendingYield > barnState.maxStorage);
     v.fullTag.setVisible(isBlockedFull);
@@ -2130,6 +2147,20 @@ export class PrintFarmScene extends Phaser.Scene {
       gfx.fillCircle(headX * 0.65 + pos.x * 0.35, bedGlowY, 4.8 * s);
       gfx.fillStyle(0xfef9c3, 0.55 + 0.35 * ledPulse);
       gfx.fillCircle(headX * 0.65 + pos.x * 0.35, bedGlowY, 2.0 * s);
+    } else if (entity.type === 'cad_workstation') {
+      // Active CAD Workstation: animated cyan wireframe scanline across dual monitors + pulsing PC LED
+      const scanT = (Math.sin(now * 0.0055 + phase) + 1) * 0.5;
+      const ledPulse = 0.45 + 0.55 * Math.sin(now * 0.011 + phase);
+      const scanYLeft = pos.y - (55 - scanT * 12) * s;
+      const scanYRight = pos.y - (54 - scanT * 11) * s;
+
+      gfx.lineStyle(Math.max(1, 1.5 * s), 0x67e8f9, 0.85);
+      gfx.lineBetween(pos.x - 30 * s, scanYLeft, pos.x - 12 * s, scanYLeft + 9 * s);
+      gfx.lineBetween(pos.x - 3 * s, scanYRight + 8 * s, pos.x + 13 * s, scanYRight);
+
+      // Glowing cyan PC tower power LED & activity bar
+      gfx.fillStyle(0x22d3ee, 0.4 + 0.6 * ledPulse);
+      gfx.fillCircle(pos.x + 22 * s, pos.y - 30 * s, 2.4 * s);
     } else {
       // Active Extruder: spinning intake indicator ring + pulsing front status LED
       const accentHex = mat === 'petg' ? 0xc084fc : 0x2dd4bf;

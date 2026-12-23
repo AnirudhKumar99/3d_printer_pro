@@ -258,3 +258,29 @@ export function HelpIcon({ className = 'w-3.5 h-3.5' }: IconProps) {
     </svg>
   );
 }
+
+export function CadWorkstationIcon({ className = 'w-6 h-6' }: IconProps) {
+  return (
+    <svg viewBox="0 0 64 64" className={className} aria-hidden="true">
+      <polygon points="10,44 32,55 54,44 32,33" fill="#475569" />
+      <polygon points="10,44 32,55 32,59 10,48" fill="#334155" />
+      <polygon points="32,55 54,44 54,48 32,59" fill="#1e293b" />
+      <polygon points="10,46 32,57 32,59 10,48" fill="#06b6d4" />
+      <polygon points="14,18 30,26 30,39 14,31" fill="#083344" stroke="#22d3ee" strokeWidth="1.8" />
+      <polygon points="32,26 46,19 46,32 32,39" fill="#083344" stroke="#38bdf8" strokeWidth="1.8" />
+      <polygon points="44,29 52,33 52,44 44,40" fill="#1e293b" />
+      <circle cx="48" cy="37" r="1.4" fill="#22d3ee" />
+    </svg>
+  );
+}
+
+export function StlBadgeIcon({ className = 'w-4 h-4' }: IconProps) {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" className={className} aria-hidden="true">
+      <rect x="2" y="4" width="20" height="16" rx="4" fill="#083344" stroke="#22d3ee" strokeWidth="1.8" />
+      <polygon points="12,7 17,10 12,13 7,10" fill="none" stroke="#67e8f9" strokeWidth="1.3" />
+      <polyline points="7,10 7,15 12,18 17,15 17,10" fill="none" stroke="#22d3ee" strokeWidth="1.3" />
+      <line x1="12" y1="13" x2="12" y2="18" stroke="#22d3ee" strokeWidth="1.3" />
+    </svg>
+  );
+}

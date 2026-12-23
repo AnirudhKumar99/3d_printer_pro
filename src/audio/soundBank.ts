@@ -14,10 +14,13 @@ export type SoundId =
   | 'uiClick'
   | 'errorBuzz'
   | 'tutorialStep'
+  | 'cadStart'
+  | 'cadComplete'
   | 'ambientStepperChirp'
   | 'ambientSpoolClick'
   | 'ambientExtruderPurr'
-  | 'ambientFanBreath';
+  | 'ambientFanBreath'
+  | 'ambientCadTick';
 
 export interface ToneStep {
   kind: 'tone';
@@ -474,6 +477,97 @@ export const SOUND_BANK: Record<SoundId, SoundPreset> = {
         startCutoff: 520,
         endCutoff: 340,
         q: 0.9,
+      },
+    ],
+  },
+
+  /** Crisp digital synth chirp when starting a CAD .STL design */
+  cadStart: {
+    volume: 0.65,
+    steps: [
+      {
+        kind: 'tone',
+        type: 'triangle',
+        startFreq: 520,
+        endFreq: 780,
+        delay: 0,
+        duration: 0.09,
+        gain: 0.42,
+        attack: 0.006,
+      },
+      {
+        kind: 'tone',
+        type: 'sine',
+        startFreq: 1040,
+        endFreq: 1180,
+        delay: 0.06,
+        duration: 0.08,
+        gain: 0.32,
+        attack: 0.005,
+      },
+    ],
+  },
+
+  /** Clean 3-note cyber chime when collecting a finished .STL blueprint */
+  cadComplete: {
+    volume: 0.72,
+    steps: [
+      {
+        kind: 'tone',
+        type: 'sine',
+        startFreq: 660,
+        delay: 0,
+        duration: 0.09,
+        gain: 0.38,
+        attack: 0.005,
+      },
+      {
+        kind: 'tone',
+        type: 'sine',
+        startFreq: 880,
+        delay: 0.06,
+        duration: 0.09,
+        gain: 0.42,
+        attack: 0.005,
+      },
+      {
+        kind: 'tone',
+        type: 'triangle',
+        startFreq: 1320,
+        delay: 0.12,
+        duration: 0.16,
+        gain: 0.36,
+        attack: 0.005,
+      },
+    ],
+  },
+
+  /** Soft keyboard / mouse-click cadence while a CAD Workstation is active */
+  ambientCadTick: {
+    volume: 0.22,
+    pitchJitter: 0.1,
+    steps: [
+      {
+        kind: 'tone',
+        type: 'triangle',
+        startFreq: 1450,
+        endFreq: 980,
+        delay: 0,
+        duration: 0.035,
+        gain: 0.28,
+        attack: 0.003,
+        lowpassHz: 2400,
+      },
+      {
+        kind: 'tone',
+        type: 'sine',
+        startFreq: 1720,
+        endFreq: 1200,
+        delay: 0.09,
+        duration: 0.03,
+        gain: 0.22,
+        attack: 0.003,
+        lowpassHz: 2400,
       },
     ],
   },
