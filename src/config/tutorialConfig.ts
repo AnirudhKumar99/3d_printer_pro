@@ -16,7 +16,9 @@ export type ContextualTipId =
   | 'first_failure'
   | 'frontier_tile'
   | 'power_cap'
-  | 'barn_full';
+  | 'barn_full'
+  | 'cad_unlocked'
+  | 'custom_order_tip';
 
 export type TutorialIconId =
   | 'pla_bag'
@@ -27,7 +29,9 @@ export type TutorialIconId =
   | 'warning_fail'
   | 'frontier_tile'
   | 'power_bolt'
-  | 'storage_box';
+  | 'storage_box'
+  | 'cad_station'
+  | 'stl_badge';
 
 export type TutorialTargetHint =
   | 'pla_bag'
@@ -38,7 +42,8 @@ export type TutorialTargetHint =
   | 'frontier_tile'
   | 'power_gauge'
   | 'storage_pill'
-  | 'failed_machine';
+  | 'failed_machine'
+  | 'cad_card';
 
 export interface CoreTutorialStep {
   id: CoreTutorialStepId;
@@ -139,6 +144,20 @@ export const CONTEXTUAL_TIPS: Record<ContextualTipId, ContextualTipConfig> = {
     instruction: 'Barn full! Deliver orders or upgrade storage before collecting more items.',
     iconId: 'storage_box',
     targetHint: 'storage_pill',
+  },
+  cad_unlocked: {
+    id: 'cad_unlocked',
+    title: 'CAD Workstation Unlocked!',
+    instruction: 'Open Build to place a CAD Workstation—design .STL blueprints for 0 filament & 0 Barn slots!',
+    iconId: 'cad_station',
+    targetHint: 'cad_card',
+  },
+  custom_order_tip: {
+    id: 'custom_order_tip',
+    title: 'Custom .STL & Print Orders',
+    instruction: 'Sell .STL files directly or pair them with filament on a 3D Printer for 2.5x custom payouts!',
+    iconId: 'stl_badge',
+    targetHint: 'deliver_order',
   },
 };
 

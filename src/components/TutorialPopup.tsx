@@ -7,9 +7,11 @@ import {
 import { useGameStore } from '../store/gameStore';
 import {
   BoltIcon,
+  CadWorkstationIcon,
   PlaBagIcon,
   PrinterIcon,
   SpoolIcon,
+  StlBadgeIcon,
   TrophyCubeIcon,
 } from './Icons';
 
@@ -56,6 +58,10 @@ function TutorialBadgeIcon({ iconId }: { iconId: TutorialIconId }) {
           <path d="M12 22V12" />
         </svg>
       );
+    case 'cad_station':
+      return <CadWorkstationIcon className="w-7 h-7 shrink-0" />;
+    case 'stl_badge':
+      return <StlBadgeIcon className="w-6 h-6 shrink-0" />;
   }
 }
 

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <!-- Solid faceted PETG aero drone pod -->
+  <path d="M12 43 Q19 16 37 16 L53 28 Q48 44 30 46 Z" fill="#f43f5e" />
+  <path d="M12 43 Q19 16 37 16 L33 31 L12 43 Z" fill="#fda4af" />
+  <path d="M33 31 L53 28 Q48 44 30 46 Z" fill="#be123c" />
+  <!-- Visor / camera window -->
+  <polygon points="35,23 47,29 41,34 32,29" fill="#0f172a" />
+  <line x1="36" y1="25" x2="44" y2="29" stroke="#38bdf8" stroke-width="1.8" stroke-linecap="round" />
+</svg>

@@ -12,6 +12,8 @@ import {
   CONTRACT_SKIP_COOLDOWN_MS,
   CONTRACT_SLOT_COUNT,
   CONTRACT_TEMPLATES,
+  CUSTOM_BLUEPRINT_IDS,
+  CUSTOM_BLUEPRINT_MAP,
   GRID_COLS,
   GRID_ROWS,
   GUARANTEED_SAFE_EXTRUSIONS,
@@ -20,6 +22,7 @@ import {
   LEVEL_MILESTONES,
   MACHINES,
   MATERIAL_META,
+  MAX_CAD_STATION_LEVEL,
   MAX_MACHINE_LEVEL,
   MAX_RECYCLER_TECH_LEVEL,
   ORDER_IDS,
@@ -32,15 +35,20 @@ import {
   STORAGE_TIERS,
   XP_REWARDS,
   buildCenteredSquareTiles,
+  clampCadStationLevel,
   clampMachineLevel,
   clampRecyclerTechLevel,
   clampStorageTier,
+  createEmptyCustomBlueprints,
   createEmptyFilament,
   createEmptyInventory,
+  getCadStationLevelConfig,
   getContractXpReward,
   getFilamentSellQuote,
+  getMachineBuildCost,
   getMaxPowerForLevel,
   getMaxStorageForTier,
+  getNextCadUpgradeCost,
   getNextPrinterUpgradeCost,
   getNextRecyclerTechCost,
   getNextStorageTier,
@@ -60,7 +68,10 @@ import {
   parseTileKey,
   tileHasClutter,
   tileKey,
+  type ContractOrderKind,
   type ContractRequirement,
+  type CustomBlueprintId,
+  type CustomBlueprintsStock,
   type FilamentMaterial,
   type FilamentStock,
   type FinishedInventory,
@@ -69,9 +80,12 @@ import {
 } from '../config/gameConfig';
 
 export interface ActiveJob {
-  kind: 'recycle' | 'print';
+  kind: 'recycle' | 'print' | 'cad';
   material?: FilamentMaterial;
   orderId?: OrderId;
+  blueprintId?: CustomBlueprintId;
+  /** Optimized Mesh multiplier carried from CAD station into custom 3D prints */
+  meshFailMultiplier?: number;
   startedAt: number;
   durationMs: number;
   rewardSpools?: number;
@@ -85,7 +99,7 @@ export interface MachineEntity {
   type: MachineType;
   row: number;
   col: number;
-  /** Individual upgrade level (1..5) used by 3D Printers only; omitted on Recyclers */
+  /** Individual upgrade level used by 3D Printers (1..5) and CAD Stations (1..3); omitted on Recyclers */
   level?: number;
   /** Bad-luck protection: if true, the next run on this machine cannot fail */
   lastRunFailed?: boolean;
@@ -99,6 +113,7 @@ export interface CustomerContract {
   items: ContractRequirement[];
   rewardCoins: number;
   rewardGems: number;
+  orderKind?: ContractOrderKind;
   createdAt: number;
 }
 
@@ -140,6 +155,7 @@ export interface PersistedGameState {
   totalExtrusions: number;
   totalPrints: number;
   finishedInventory: FinishedInventory;
+  customBlueprints: CustomBlueprintsStock;
   activeContracts: ContractSlot[];
   grid: GridCell[][];
   nextMachineNum: number;
@@ -218,6 +234,7 @@ export interface GameActions {
   placeMachine: (row: number, col: number) => boolean;
   startRecycler: (row: number, col: number, material?: FilamentMaterial, silent?: boolean) => boolean;
   startPrintOrder: (row: number, col: number, orderId: OrderId) => boolean;
+  startCadJob: (row: number, col: number, blueprintId: CustomBlueprintId) => boolean;
   collectMachine: (row: number, col: number) => CollectResult;
   collectMachineById: (machineId: string) => CollectResult;
   resolveCompletedJobs: (now?: number) => boolean;
@@ -257,6 +274,7 @@ export interface GameState {
   totalExtrusions: number;
   totalPrints: number;
   finishedInventory: FinishedInventory;
+  customBlueprints: CustomBlueprintsStock;
   activeContracts: ContractSlot[];
   grid: GridCell[][];
   nextMachineNum: number;
@@ -285,17 +303,48 @@ export type GameStore = GameState & GameActions;
 let feedbackSeq = 1;
 let contractSeq = 1;
 
-function pickContractTemplate(excludeIds: Set<string>, petgUnlocked: boolean): CustomerContract {
-  const eligible = CONTRACT_TEMPLATES.filter((t) => petgUnlocked || !t.requiresPetg);
+function hasCadWorkstation(grid: GridCell[][]): boolean {
+  for (let r = 0; r < GRID_ROWS; r++) {
+    for (let c = 0; c < GRID_COLS; c++) {
+      if (grid[r][c]?.type === 'cad_workstation') return true;
+    }
+  }
+  return false;
+}
+
+function countMachinesOfType(grid: GridCell[][], type: MachineType): number {
+  let count = 0;
+  for (let r = 0; r < GRID_ROWS; r++) {
+    for (let c = 0; c < GRID_COLS; c++) {
+      if (grid[r][c]?.type === type) count += 1;
+    }
+  }
+  return count;
+}
+
+function pickContractTemplate(
+  excludeIds: Set<string>,
+  petgUnlocked: boolean,
+  cadPlaced = false,
+): CustomerContract {
+  const eligible = CONTRACT_TEMPLATES.filter(
+    (t) => (petgUnlocked || !t.requiresPetg) && (cadPlaced || !t.requiresCad),
+  );
   const nonDup = eligible.filter((t) => !excludeIds.has(t.id));
   const pool = nonDup.length > 0 ? nonDup : eligible;
 
-  // Slightly favor PETG/mixed contracts once unlocked so the new tier shines
+  // Slightly favor PETG or CAD contracts once unlocked so new tiers shine
   let weighted = pool;
   if (petgUnlocked) {
     const petgOnes = pool.filter((t) => t.requiresPetg);
     if (petgOnes.length > 0) {
-      weighted = [...pool, ...petgOnes];
+      weighted = [...weighted, ...petgOnes];
+    }
+  }
+  if (cadPlaced) {
+    const cadOnes = pool.filter((t) => t.requiresCad);
+    if (cadOnes.length > 0) {
+      weighted = [...weighted, ...cadOnes];
     }
   }
 
@@ -307,6 +356,7 @@ function pickContractTemplate(excludeIds: Set<string>, petgUnlocked: boolean): C
     items: tpl.items.map((i) => ({ ...i })),
     rewardCoins: tpl.rewardCoins,
     rewardGems: tpl.rewardGems,
+    orderKind: tpl.orderKind,
     createdAt: Date.now(),
   };
 }
@@ -376,6 +426,7 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
     totalExtrusions: 0,
     totalPrints: 0,
     finishedInventory: createEmptyInventory(),
+    customBlueprints: createEmptyCustomBlueprints(),
     activeContracts: createInitialContracts(),
     grid,
     nextMachineNum,
@@ -405,6 +456,10 @@ function isValidCoord(row: number, col: number): boolean {
 
 function isOrderId(value: unknown): value is OrderId {
   return typeof value === 'string' && ORDER_IDS.includes(value as OrderId);
+}
+
+function isCustomBlueprintId(value: unknown): value is CustomBlueprintId {
+  return typeof value === 'string' && CUSTOM_BLUEPRINT_IDS.includes(value as CustomBlueprintId);
 }
 
 function isFilamentMaterial(value: unknown): value is FilamentMaterial {
@@ -448,7 +503,30 @@ function migrateInventory(raw: unknown): FinishedInventory {
   return inv;
 }
 
-function migrateContracts(raw: unknown, petgUnlocked: boolean): ContractSlot[] {
+function migrateCustomBlueprints(raw: unknown): CustomBlueprintsStock {
+  const stock = createEmptyCustomBlueprints();
+  if (!raw || typeof raw !== 'object') return stock;
+  const candidate = raw as Record<string, unknown>;
+  for (const id of CUSTOM_BLUEPRINT_IDS) {
+    const entry = candidate[id];
+    if (entry && typeof entry === 'object') {
+      const e = entry as { count?: unknown; meshMultipliers?: unknown };
+      const count = typeof e.count === 'number' && Number.isFinite(e.count) ? Math.max(0, Math.floor(e.count)) : 0;
+      const mults = Array.isArray(e.meshMultipliers)
+        ? e.meshMultipliers.filter((m): m is number => typeof m === 'number' && Number.isFinite(m) && m > 0)
+        : [];
+      while (mults.length < count) mults.push(1.0);
+      stock[id] = { count, meshMultipliers: mults.slice(0, count).sort((a, b) => a - b) };
+    }
+  }
+  return stock;
+}
+
+function migrateContracts(
+  raw: unknown,
+  petgUnlocked: boolean,
+  cadPlaced = false,
+): ContractSlot[] {
   if (!Array.isArray(raw) || raw.length !== CONTRACT_SLOT_COUNT) {
     return createInitialContracts();
   }
@@ -492,13 +570,18 @@ function migrateContracts(raw: unknown, petgUnlocked: boolean): ContractSlot[] {
     ) {
       const validItems: ContractRequirement[] = [];
       for (const it of candidate.contract.items) {
-        if (it && isOrderId(it.orderId) && typeof it.qty === 'number' && it.qty > 0) {
-          validItems.push({ orderId: it.orderId, qty: Math.floor(it.qty) });
+        if (it && typeof it.qty === 'number' && it.qty > 0) {
+          if (isCustomBlueprintId(it.blueprintId)) {
+            validItems.push({ blueprintId: it.blueprintId, qty: Math.floor(it.qty) });
+          } else if (isOrderId(it.orderId)) {
+            validItems.push({ orderId: it.orderId, qty: Math.floor(it.qty) });
+          }
         }
       }
       if (validItems.length > 0) {
         const tplId = typeof candidate.contract.templateId === 'string' ? candidate.contract.templateId : '';
         usedIds.add(tplId);
+        const tplMeta = CONTRACT_TEMPLATES.find((t) => t.id === tplId);
         result.push({
           kind: 'active',
           contract: {
@@ -508,6 +591,7 @@ function migrateContracts(raw: unknown, petgUnlocked: boolean): ContractSlot[] {
             items: validItems,
             rewardCoins: Math.max(0, Math.floor(candidate.contract.rewardCoins)),
             rewardGems: Math.max(0, Math.floor(candidate.contract.rewardGems)),
+            orderKind: candidate.contract.orderKind ?? tplMeta?.orderKind,
             createdAt:
               typeof candidate.contract.createdAt === 'number'
                 ? candidate.contract.createdAt
@@ -517,7 +601,7 @@ function migrateContracts(raw: unknown, petgUnlocked: boolean): ContractSlot[] {
         continue;
       }
     }
-    const fresh = pickContractTemplate(usedIds, petgUnlocked);
+    const fresh = pickContractTemplate(usedIds, petgUnlocked, cadPlaced);
     usedIds.add(fresh.templateId);
     result.push({ kind: 'active', contract: fresh });
   }
@@ -546,7 +630,9 @@ function migrateGrid(rawGrid: unknown, saveVersion: number): GridCell[][] | null
       const candidate = cell as Partial<MachineEntity>;
       if (
         typeof candidate.id !== 'string' ||
-        (candidate.type !== 'recycler' && candidate.type !== 'printer')
+        (candidate.type !== 'recycler' &&
+          candidate.type !== 'printer' &&
+          candidate.type !== 'cad_workstation')
       ) {
         return null;
       }
@@ -559,7 +645,7 @@ function migrateGrid(rawGrid: unknown, saveVersion: number): GridCell[][] | null
       if (candidate.job && typeof candidate.job === 'object') {
         const j = candidate.job as Partial<ActiveJob>;
         if (
-          (j.kind === 'recycle' || j.kind === 'print') &&
+          (j.kind === 'recycle' || j.kind === 'print' || j.kind === 'cad') &&
           typeof j.startedAt === 'number' &&
           Number.isFinite(j.startedAt) &&
           typeof j.durationMs === 'number' &&
@@ -579,6 +665,15 @@ function migrateGrid(rawGrid: unknown, saveVersion: number): GridCell[][] | null
             kind: j.kind,
             material: isFilamentMaterial(j.material) ? j.material : 'pla',
             orderId: isOrderId(j.orderId) ? j.orderId : j.kind === 'print' ? 'cable_clip' : undefined,
+            blueprintId: isCustomBlueprintId(j.blueprintId)
+              ? j.blueprintId
+              : j.kind === 'cad'
+                ? 'stl_bracket'
+                : undefined,
+            meshFailMultiplier:
+              typeof j.meshFailMultiplier === 'number' && Number.isFinite(j.meshFailMultiplier)
+                ? j.meshFailMultiplier
+                : undefined,
             startedAt: j.startedAt,
             durationMs: Math.max(500, j.durationMs),
             rewardSpools: j.kind === 'recycle' ? 1 : migratedSpools,
@@ -599,14 +694,23 @@ function migrateGrid(rawGrid: unknown, saveVersion: number): GridCell[][] | null
               lastRunFailed: Boolean(candidate.lastRunFailed),
               job: safeJob,
             }
-          : {
-              id: candidate.id,
-              type: candidate.type,
-              row: destR,
-              col: destC,
-              lastRunFailed: Boolean(candidate.lastRunFailed),
-              job: safeJob,
-            };
+          : candidate.type === 'cad_workstation'
+            ? {
+                id: candidate.id,
+                type: candidate.type,
+                row: destR,
+                col: destC,
+                level: clampCadStationLevel(candidate.level),
+                job: safeJob,
+              }
+            : {
+                id: candidate.id,
+                type: candidate.type,
+                row: destR,
+                col: destC,
+                lastRunFailed: Boolean(candidate.lastRunFailed),
+                job: safeJob,
+              };
     }
   }
   return migrated;
@@ -788,7 +892,14 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       totalExtrusions,
       totalPrints,
       finishedInventory: migratedInventory,
-      activeContracts: migrateContracts(parsed.activeContracts, petgUnlocked),
+      customBlueprints: migrateCustomBlueprints(
+        (parsed as Partial<PersistedGameState>).customBlueprints,
+      ),
+      activeContracts: migrateContracts(
+        parsed.activeContracts,
+        petgUnlocked,
+        hasCadWorkstation(migratedGrid),
+      ),
       grid: migratedGrid,
       nextMachineNum: Math.max(1, Math.floor(parsed.nextMachineNum)),
       buildMode: null,
@@ -834,6 +945,7 @@ function writePersistedState(state: GameState): number {
       totalExtrusions: state.totalExtrusions,
       totalPrints: state.totalPrints,
       finishedInventory: state.finishedInventory,
+      customBlueprints: state.customBlueprints,
       activeContracts: state.activeContracts,
       grid: state.grid,
       nextMachineNum: state.nextMachineNum,
@@ -912,8 +1024,20 @@ export function getJobRemainingMs(job: ActiveJob, now = Date.now()): number {
   return Math.max(0, job.startedAt + job.durationMs - now);
 }
 
-export function canDeliverContract(contract: CustomerContract, inventory: FinishedInventory): boolean {
-  return contract.items.every((req) => (inventory[req.orderId] ?? 0) >= req.qty);
+export function canDeliverContract(
+  contract: CustomerContract,
+  inventory: FinishedInventory,
+  customBlueprints?: CustomBlueprintsStock,
+): boolean {
+  return contract.items.every((req) => {
+    if (req.blueprintId) {
+      return (customBlueprints?.[req.blueprintId]?.count ?? 0) >= req.qty;
+    }
+    if (req.orderId) {
+      return (inventory[req.orderId] ?? 0) >= req.qty;
+    }
+    return false;
+  });
 }
 
 export function formatDurationCompact(ms: number): string {
@@ -1156,11 +1280,21 @@ export const useGameStore = create<GameStore>((set, get) => {
       const slot = state.activeContracts[slotIndex];
       if (!slot || slot.kind !== 'active') return false;
       const contract = slot.contract;
-      if (!canDeliverContract(contract, state.finishedInventory)) return false;
+      if (!canDeliverContract(contract, state.finishedInventory, state.customBlueprints)) {
+        return false;
+      }
 
       const nextInventory: FinishedInventory = { ...state.finishedInventory };
+      const nextBlueprints: CustomBlueprintsStock = { ...state.customBlueprints };
       for (const req of contract.items) {
-        nextInventory[req.orderId] = Math.max(0, nextInventory[req.orderId] - req.qty);
+        if (req.blueprintId) {
+          const entry = nextBlueprints[req.blueprintId];
+          const nextCount = Math.max(0, (entry?.count ?? 0) - req.qty);
+          const nextMults = (entry?.meshMultipliers ?? []).slice(req.qty);
+          nextBlueprints[req.blueprintId] = { count: nextCount, meshMultipliers: nextMults };
+        } else if (req.orderId) {
+          nextInventory[req.orderId] = Math.max(0, nextInventory[req.orderId] - req.qty);
+        }
       }
 
       const isFinishingTutorial =
@@ -1169,7 +1303,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         !state.tutorialRewardClaimed &&
         CORE_TUTORIAL_STEPS[state.tutorialStepIndex]?.id === 'deliver_order';
       const xpGain =
-        getContractXpReward(contract.items) +
+        getContractXpReward(contract.items, contract.orderKind) +
         (isFinishingTutorial ? TUTORIAL_COMPLETION_BONUS_XP : 0);
       const xpRes = applyXpGain(state.level, state.xp, xpGain);
       const nextCoins = state.coins + contract.rewardCoins + xpRes.bonusCoins;
@@ -1178,11 +1312,12 @@ export const useGameStore = create<GameStore>((set, get) => {
       const nextRewardClaimed = state.tutorialRewardClaimed || isFinishingTutorial;
       const exclude = getOtherActiveTemplateIds(state.activeContracts, slotIndex);
       exclude.add(contract.templateId);
+      const cadPlaced = hasCadWorkstation(state.grid);
       const nextContracts = state.activeContracts.map((s, idx) =>
         idx === slotIndex
           ? ({
               kind: 'active',
-              contract: pickContractTemplate(exclude, state.petgUnlocked),
+              contract: pickContractTemplate(exclude, state.petgUnlocked, cadPlaced),
             } as ContractSlot)
           : s,
       );
@@ -1195,6 +1330,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         coins: nextCoins,
         gems: nextGems,
         finishedInventory: nextInventory,
+        customBlueprints: nextBlueprints,
         activeContracts: nextContracts,
         tutorialRewardClaimed: nextRewardClaimed,
       };
@@ -1206,13 +1342,19 @@ export const useGameStore = create<GameStore>((set, get) => {
         coins: nextCoins,
         gems: nextGems,
         finishedInventory: nextInventory,
+        customBlueprints: nextBlueprints,
         activeContracts: nextContracts,
         tutorialRewardClaimed: nextRewardClaimed,
         lastSavedAt: savedAt,
       });
       soundEngine.play('orderDeliver');
       get().advanceTutorialStep('deliver_order');
-      if (get().tutorialCompleted && get().unlockedTiles.length <= STARTING_STATE.unlockedTiles.length) {
+      if (xpRes.nextLevel >= 5 && state.level < 5) {
+        get().triggerContextualTip('cad_unlocked');
+      } else if (
+        get().tutorialCompleted &&
+        get().unlockedTiles.length <= STARTING_STATE.unlockedTiles.length
+      ) {
         get().triggerContextualTip('frontier_tile');
       }
       return true;
@@ -1253,10 +1395,11 @@ export const useGameStore = create<GameStore>((set, get) => {
         if (s.kind === 'active') exclude.add(s.contract.templateId);
       }
 
+      const cadPlaced = hasCadWorkstation(state.grid);
       const nextContracts = state.activeContracts.map((slot) => {
         if (slot.kind === 'cooldown' && now >= slot.readyAt) {
           changed = true;
-          const fresh = pickContractTemplate(exclude, state.petgUnlocked);
+          const fresh = pickContractTemplate(exclude, state.petgUnlocked, cadPlaced);
           exclude.add(fresh.templateId);
           return { kind: 'active', contract: fresh } as ContractSlot;
         }
@@ -1482,6 +1625,9 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (reward.kind !== 'none') {
         soundEngine.play('lootFound');
       }
+      if (xpRes.nextLevel >= 5 && state.level < 5) {
+        get().triggerContextualTip('cad_unlocked');
+      }
       return { success: true, reward };
     },
 
@@ -1509,6 +1655,9 @@ export const useGameStore = create<GameStore>((set, get) => {
         gems: nextGems,
         lastSavedAt: savedAt,
       });
+      if (xpRes.nextLevel >= 5 && state.level < 5) {
+        get().triggerContextualTip('cad_unlocked');
+      }
     },
 
     dismissLevelUp: () => {
@@ -1639,7 +1788,47 @@ export const useGameStore = create<GameStore>((set, get) => {
       const state = get();
       if (!isValidCoord(row, col)) return false;
       const cell = state.grid[row][col];
-      if (!cell || cell.type !== 'printer') return false;
+      if (!cell || (cell.type !== 'printer' && cell.type !== 'cad_workstation')) return false;
+
+      if (cell.type === 'cad_workstation') {
+        const curLevel = clampCadStationLevel(cell.level);
+        if (curLevel >= MAX_CAD_STATION_LEVEL) return false;
+        const nextCfg = getCadStationLevelConfig(curLevel + 1);
+        if (state.level < nextCfg.minLevel) return false;
+
+        const cost = getNextCadUpgradeCost(curLevel);
+        if (cost === null || state.coins < cost) return false;
+
+        const nextLevel = curLevel + 1;
+        const nextGrid = cloneGrid(state.grid);
+        nextGrid[row][col] = {
+          ...cell,
+          level: nextLevel,
+        };
+        const nextCoins = state.coins - cost;
+        const pendingFeedback = queueFeedback(
+          state.pendingFeedback,
+          row,
+          col,
+          `Lv.${nextLevel}!`,
+          '#22d3ee',
+        );
+        const updated: GameState = {
+          ...state,
+          coins: nextCoins,
+          grid: nextGrid,
+          pendingFeedback,
+        };
+        const savedAt = writePersistedState(updated);
+        set({
+          coins: nextCoins,
+          grid: nextGrid,
+          pendingFeedback,
+          lastSavedAt: savedAt,
+        });
+        return true;
+      }
+
       const curLevel = clampMachineLevel(cell.level);
       if (curLevel >= MAX_MACHINE_LEVEL) return false;
       const nextCfg = getPrinterLevelConfig(curLevel + 1);
@@ -1733,9 +1922,16 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (!isTileUnlocked(row, col, state.unlockedTiles)) return false;
       if (state.grid[row][col] !== null) return false;
       const cfg = MACHINES[mode];
+      if (cfg.minLevel && state.level < cfg.minLevel) {
+        soundEngine.play('errorBuzz');
+        set({ buildMode: null });
+        return false;
+      }
+      const existingCount = countMachinesOfType(state.grid, mode);
+      const buildCost = getMachineBuildCost(mode, existingCount);
       const usedPower = getUsedPower(state.grid);
       const maxPower = getMaxPowerForLevel(state.level);
-      if (state.coins < cfg.costCoins) {
+      if (state.coins < buildCost) {
         soundEngine.play('errorBuzz');
         set({ buildMode: null });
         return false;
@@ -1757,7 +1953,7 @@ export const useGameStore = create<GameStore>((set, get) => {
 
       const nextGrid = cloneGrid(state.grid);
       nextGrid[row][col] =
-        mode === 'printer'
+        mode === 'printer' || mode === 'cad_workstation'
           ? {
               id: `m_${state.nextMachineNum}`,
               type: mode,
@@ -1773,19 +1969,53 @@ export const useGameStore = create<GameStore>((set, get) => {
               col,
               job: null,
             };
-      const nextCoins = state.coins - cfg.costCoins;
+
+      // Seed 1 welcoming .STL order when placing the very first CAD Workstation
+      let nextContracts = state.activeContracts;
+      const isFirstCad = mode === 'cad_workstation' && existingCount === 0;
+      if (isFirstCad) {
+        const welcomeTpl = CONTRACT_TEMPLATES.find((t) => t.id === 'cad_freelance_bracket');
+        if (welcomeTpl) {
+          const targetIdx = state.activeContracts.findIndex(
+            (s) =>
+              s.kind === 'active' &&
+              !canDeliverContract(s.contract, state.finishedInventory, state.customBlueprints),
+          );
+          const slotIdx = targetIdx >= 0 ? targetIdx : 0;
+          nextContracts = state.activeContracts.map((s, idx) =>
+            idx === slotIdx
+              ? ({
+                  kind: 'active',
+                  contract: {
+                    id: `c_${Date.now()}_${contractSeq++}`,
+                    templateId: welcomeTpl.id,
+                    customer: welcomeTpl.customer,
+                    items: welcomeTpl.items.map((i) => ({ ...i })),
+                    rewardCoins: welcomeTpl.rewardCoins,
+                    rewardGems: welcomeTpl.rewardGems,
+                    orderKind: welcomeTpl.orderKind,
+                    createdAt: Date.now(),
+                  },
+                } as ContractSlot)
+              : s,
+          );
+        }
+      }
+
+      const nextCoins = state.coins - buildCost;
       const nextMachineNum = state.nextMachineNum + 1;
       const pendingFeedback = queueFeedback(
         state.pendingFeedback,
         row,
         col,
-        `-${cfg.costCoins}c`,
+        `-${buildCost}c`,
         '#fbbf24',
       );
       const updated: GameState = {
         ...state,
         coins: nextCoins,
         grid: nextGrid,
+        activeContracts: nextContracts,
         nextMachineNum,
         buildMode: null,
         selectedMachineCoords: null,
@@ -1795,12 +2025,16 @@ export const useGameStore = create<GameStore>((set, get) => {
       set({
         coins: nextCoins,
         grid: nextGrid,
+        activeContracts: nextContracts,
         nextMachineNum,
         buildMode: null,
         selectedMachineCoords: null,
         pendingFeedback,
         lastSavedAt: savedAt,
       });
+      if (isFirstCad) {
+        get().triggerContextualTip('custom_order_tip');
+      }
       return true;
     },
 
@@ -1870,6 +2104,56 @@ export const useGameStore = create<GameStore>((set, get) => {
       return true;
     },
 
+    startCadJob: (row, col, blueprintId) => {
+      const state = get();
+      if (!isValidCoord(row, col)) return false;
+      const cell = state.grid[row][col];
+      if (!cell || cell.type !== 'cad_workstation' || cell.job !== null) {
+        return false;
+      }
+      const bp = CUSTOM_BLUEPRINT_MAP[blueprintId];
+      if (!bp) return false;
+
+      const stationLevel = clampCadStationLevel(cell.level);
+      const cfg = getCadStationLevelConfig(stationLevel);
+      const durationMs = Math.max(1000, Math.round(bp.designDurationMs * cfg.designSpeedMultiplier));
+
+      const nextGrid = cloneGrid(state.grid);
+      nextGrid[row][col] = {
+        ...cell,
+        job: {
+          kind: 'cad',
+          blueprintId,
+          material: bp.material,
+          meshFailMultiplier: cfg.meshFailMultiplier,
+          startedAt: Date.now(),
+          durationMs,
+        },
+      };
+      const pendingFeedback = queueFeedback(
+        state.pendingFeedback,
+        row,
+        col,
+        `Designing ${bp.shortName}`,
+        bp.accentColor,
+      );
+      const updated: GameState = {
+        ...state,
+        grid: nextGrid,
+        selectedMachineCoords: null,
+        pendingFeedback,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        grid: nextGrid,
+        selectedMachineCoords: null,
+        pendingFeedback,
+        lastSavedAt: savedAt,
+      });
+      soundEngine.play('cadStart');
+      return true;
+    },
+
     startPrintOrder: (row, col, orderId) => {
       const state = get();
       if (!isValidCoord(row, col)) return false;
@@ -1891,6 +2175,25 @@ export const useGameStore = create<GameStore>((set, get) => {
         return false;
       }
 
+      let nextBlueprints = state.customBlueprints;
+      let meshFailMultiplier = 1.0;
+      if (order.isCustom && order.requiredBlueprintId) {
+        const bpEntry = state.customBlueprints[order.requiredBlueprintId];
+        if (!bpEntry || bpEntry.count < 1) {
+          soundEngine.play('errorBuzz');
+          return false;
+        }
+        const [usedMult = 1.0, ...restMults] = bpEntry.meshMultipliers;
+        meshFailMultiplier = usedMult;
+        nextBlueprints = {
+          ...state.customBlueprints,
+          [order.requiredBlueprintId]: {
+            count: bpEntry.count - 1,
+            meshMultipliers: restMults,
+          },
+        };
+      }
+
       const scaled = getOrderStatsForLevel(order, printerLevel);
       const nextGrid = cloneGrid(state.grid);
       nextGrid[row][col] = {
@@ -1899,6 +2202,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           kind: 'print',
           material: order.material,
           orderId: order.id,
+          meshFailMultiplier,
           startedAt: Date.now(),
           durationMs: scaled.durationMs,
           tipCoins: scaled.tipCoins,
@@ -1918,6 +2222,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const updated: GameState = {
         ...state,
         filament: nextFilament,
+        customBlueprints: nextBlueprints,
         grid: nextGrid,
         selectedMachineCoords: null,
         pendingFeedback,
@@ -1925,6 +2230,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       const savedAt = writePersistedState(updated);
       set({
         filament: nextFilament,
+        customBlueprints: nextBlueprints,
         grid: nextGrid,
         selectedMachineCoords: null,
         pendingFeedback,
@@ -1954,7 +2260,10 @@ export const useGameStore = create<GameStore>((set, get) => {
           const job = target.job!;
 
           let failed = false;
-          if (job.kind === 'recycle') {
+          if (job.kind === 'cad') {
+            // CAD Workstation .STL generation never fails
+            failed = false;
+          } else if (job.kind === 'recycle') {
             const mat: FilamentMaterial = isFilamentMaterial(job.material) ? job.material : 'pla';
             const canFail =
               nextExtrusions >= GUARANTEED_SAFE_EXTRUSIONS && !target.lastRunFailed;
@@ -1968,7 +2277,8 @@ export const useGameStore = create<GameStore>((set, get) => {
             const orderCfg = PRINT_ORDER_MAP[orderId];
             const canFail = nextPrints >= GUARANTEED_SAFE_PRINTS && !target.lastRunFailed;
             if (canFail && orderCfg) {
-              const failRate = getPrinterFailRate(clampMachineLevel(target.level), orderCfg);
+              const meshMult = job.meshFailMultiplier ?? 1.0;
+              const failRate = getPrinterFailRate(clampMachineLevel(target.level), orderCfg) * meshMult;
               failed = Math.random() < failRate;
             }
             nextPrints += 1;
@@ -2051,10 +2361,33 @@ export const useGameStore = create<GameStore>((set, get) => {
       let nextGems = state.gems;
       let nextFilament = state.filament;
       let nextInventory = state.finishedInventory;
+      let nextBlueprints = state.customBlueprints;
       let feedback: { text: string; color: string };
       let earnedXp = 0;
 
-      if (job.kind === 'recycle') {
+      if (job.kind === 'cad') {
+        // Digital .STL blueprints consume 0 Barn slots — always collectible even when Barn is full!
+        const bpId: CustomBlueprintId =
+          job.blueprintId && isCustomBlueprintId(job.blueprintId)
+            ? job.blueprintId
+            : 'stl_bracket';
+        const bp = CUSTOM_BLUEPRINT_MAP[bpId];
+        const prevEntry = state.customBlueprints[bpId] ?? { count: 0, meshMultipliers: [] };
+        const meshMult = job.meshFailMultiplier ?? 1.0;
+        const nextMults = [...prevEntry.meshMultipliers, meshMult].sort((a, b) => a - b);
+        nextBlueprints = {
+          ...state.customBlueprints,
+          [bpId]: {
+            count: prevEntry.count + 1,
+            meshMultipliers: nextMults,
+          },
+        };
+        earnedXp = XP_REWARDS.cadDesign;
+        feedback = {
+          text: `+1 ${bp.shortName}`,
+          color: bp.accentColor,
+        };
+      } else if (job.kind === 'recycle') {
         const material: FilamentMaterial = isFilamentMaterial(job.material) ? job.material : 'pla';
         const meta = MATERIAL_META[material];
         // Locked to 1 Spool per cycle across all Extruder Tech levels
@@ -2149,6 +2482,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         gems: nextGems,
         filament: nextFilament,
         finishedInventory: nextInventory,
+        customBlueprints: nextBlueprints,
         grid: nextGrid,
         pendingFeedback,
       };
@@ -2161,11 +2495,19 @@ export const useGameStore = create<GameStore>((set, get) => {
         gems: nextGems,
         filament: nextFilament,
         finishedInventory: nextInventory,
+        customBlueprints: nextBlueprints,
         grid: nextGrid,
         pendingFeedback,
         lastSavedAt: savedAt,
       });
-      get().advanceTutorialStep(job.kind === 'recycle' ? 'collect_spool' : 'collect_print');
+      if (job.kind === 'cad') {
+        soundEngine.play('cadComplete');
+      } else {
+        get().advanceTutorialStep(job.kind === 'recycle' ? 'collect_spool' : 'collect_print');
+      }
+      if (xpRes.nextLevel >= 5 && state.level < 5) {
+        get().triggerContextualTip('cad_unlocked');
+      }
       return { status: 'collected', collected: true, ...feedback };
     },
 

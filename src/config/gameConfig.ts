@@ -1,4 +1,4 @@
-export type MachineType = 'recycler' | 'printer';
+export type MachineType = 'recycler' | 'printer' | 'cad_workstation';
 
 export type FilamentMaterial = 'pla' | 'petg';
 
@@ -6,14 +6,56 @@ export type FutureFilamentMaterial = FilamentMaterial | 'abs';
 
 export type FilamentStock = Record<FilamentMaterial, number>;
 
+export type CustomBlueprintId =
+  | 'stl_bracket'
+  | 'stl_gearbox'
+  | 'stl_enclosure'
+  | 'stl_drone_pod';
+
+export type CustomPrintId =
+  | 'custom_bracket'
+  | 'custom_gearbox'
+  | 'custom_enclosure'
+  | 'custom_drone_pod';
+
 export type OrderId =
   | 'cable_clip'
   | 'mini_planter'
   | 'phone_stand'
   | 'car_phone_mount'
-  | 'drone_frame';
+  | 'drone_frame'
+  | CustomPrintId;
 
 export type FinishedInventory = Record<OrderId, number>;
+
+export interface CustomBlueprintEntry {
+  count: number;
+  /** Per-copy printer failure multiplier from the CAD station that designed it */
+  meshMultipliers: number[];
+}
+
+export type CustomBlueprintsStock = Record<CustomBlueprintId, CustomBlueprintEntry>;
+
+export interface CustomBlueprintConfig {
+  id: CustomBlueprintId;
+  name: string;
+  shortName: string;
+  material: FilamentMaterial;
+  designDurationMs: number;
+  outputPrintId: CustomPrintId;
+  accentColor: string;
+  tagline: string;
+}
+
+export interface CadStationLevelConfig {
+  level: number;
+  minLevel: number;
+  /** Design time multiplier (1.0 => base, 0.75 => 25% faster, 0.55 => 45% faster) */
+  designSpeedMultiplier: number;
+  /** Optimized Mesh multiplier applied to 3D Printer fail rate when printing this .STL */
+  meshFailMultiplier: number;
+  upgradeCostCoins: number;
+}
 
 export interface RecyclerTechLevelConfig {
   level: number;
@@ -46,6 +88,8 @@ export interface MachineConfig {
   shortLabel: string;
   description: string;
   costCoins: number;
+  /** Minimum player level required to build this machine */
+  minLevel?: number;
   /** Continuous electrical load in Watts when placed in the garage */
   powerDraw: number;
   accentColor: string;
@@ -67,12 +111,18 @@ export interface PrintOrderConfig {
   baseFailRate: number;
   accentColor: string;
   tagline: string;
+  /** True for custom parts printed from a CAD .STL blueprint */
+  isCustom?: boolean;
+  requiredBlueprintId?: CustomBlueprintId;
 }
 
 export interface ContractRequirement {
-  orderId: OrderId;
+  orderId?: OrderId;
+  blueprintId?: CustomBlueprintId;
   qty: number;
 }
+
+export type ContractOrderKind = 'standard' | 'stl_only' | 'custom_print';
 
 export interface ContractTemplate {
   id: string;
@@ -82,6 +132,9 @@ export interface ContractTemplate {
   rewardGems: number;
   /** When true, only spawns once PETG is unlocked */
   requiresPetg?: boolean;
+  /** When true, only spawns once at least 1 CAD Workstation is placed */
+  requiresCad?: boolean;
+  orderKind?: ContractOrderKind;
 }
 
 export interface FacilityConfig {
@@ -106,7 +159,7 @@ export interface StorageUpgradeInfo {
   costGems: number;
 }
 
-export const SAVE_VERSION = 6;
+export const SAVE_VERSION = 7;
 
 export const FACILITIES: FacilityConfig[] = [
   {
@@ -275,12 +328,97 @@ export const MACHINES: Record<MachineType, MachineConfig> = {
     shortLabel: 'Printer',
     description: 'Prints goods for contracts. Upgrade to Lv.2+ for PETG prints.',
     costCoins: 120,
+    minLevel: 1,
     powerDraw: 300,
     accentColor: '#f97316',
   },
+  cad_workstation: {
+    type: 'cad_workstation',
+    label: 'CAD Workstation',
+    shortLabel: 'CAD Station',
+    description: 'Designs .STL blueprints (0 filament, 0 Barn slots) for 2.5x custom orders.',
+    costCoins: 250,
+    minLevel: 5,
+    powerDraw: 250,
+    accentColor: '#06b6d4',
+  },
 };
 
-export const BUILDABLE_MACHINE_TYPES: MachineType[] = ['recycler', 'printer'];
+export const BUILDABLE_MACHINE_TYPES: MachineType[] = [
+  'recycler',
+  'printer',
+  'cad_workstation',
+];
+
+export function getMachineBuildCost(type: MachineType, existingCount: number): number {
+  const base = MACHINES[type].costCoins;
+  if (type === 'cad_workstation') {
+    return base + Math.max(0, existingCount) * 125;
+  }
+  return base;
+}
+
+export const CAD_STATION_LEVELS: CadStationLevelConfig[] = [
+  { level: 1, minLevel: 5, designSpeedMultiplier: 1.0, meshFailMultiplier: 1.0, upgradeCostCoins: 0 },
+  { level: 2, minLevel: 5, designSpeedMultiplier: 0.75, meshFailMultiplier: 0.75, upgradeCostCoins: 350 },
+  { level: 3, minLevel: 6, designSpeedMultiplier: 0.55, meshFailMultiplier: 0.5, upgradeCostCoins: 650 },
+];
+
+export const MAX_CAD_STATION_LEVEL = CAD_STATION_LEVELS.length;
+
+export const CUSTOM_BLUEPRINTS: CustomBlueprintConfig[] = [
+  {
+    id: 'stl_bracket',
+    name: 'Custom Bracket .STL',
+    shortName: 'Bracket .STL',
+    material: 'pla',
+    designDurationMs: 12_000,
+    outputPrintId: 'custom_bracket',
+    accentColor: '#22d3ee',
+    tagline: 'Precision mounting flange',
+  },
+  {
+    id: 'stl_gearbox',
+    name: 'Planetary Gearbox .STL',
+    shortName: 'Gearbox .STL',
+    material: 'pla',
+    designDurationMs: 16_000,
+    outputPrintId: 'custom_gearbox',
+    accentColor: '#38bdf8',
+    tagline: 'High-torque gear assembly',
+  },
+  {
+    id: 'stl_enclosure',
+    name: 'Sensor Enclosure .STL',
+    shortName: 'Enclosure .STL',
+    material: 'petg',
+    designDurationMs: 20_000,
+    outputPrintId: 'custom_enclosure',
+    accentColor: '#f59e0b',
+    tagline: 'Weather-sealed PETG housing',
+  },
+  {
+    id: 'stl_drone_pod',
+    name: 'Aero Drone Pod .STL',
+    shortName: 'Drone Pod .STL',
+    material: 'petg',
+    designDurationMs: 24_000,
+    outputPrintId: 'custom_drone_pod',
+    accentColor: '#fb7185',
+    tagline: 'Lightweight racing canopy',
+  },
+];
+
+export const CUSTOM_BLUEPRINT_IDS: CustomBlueprintId[] = CUSTOM_BLUEPRINTS.map((b) => b.id);
+
+export const CUSTOM_BLUEPRINT_MAP: Record<CustomBlueprintId, CustomBlueprintConfig> =
+  CUSTOM_BLUEPRINTS.reduce(
+    (acc, bp) => {
+      acc[bp.id] = bp;
+      return acc;
+    },
+    {} as Record<CustomBlueprintId, CustomBlueprintConfig>,
+  );
 
 export const PRINT_ORDERS: PrintOrderConfig[] = [
   {
@@ -353,7 +491,75 @@ export const PRINT_ORDERS: PrintOrderConfig[] = [
     accentColor: '#fb7185',
     tagline: 'Tough FPV quad chassis',
   },
+  // Custom CAD -> 3D Print Parts
+  {
+    id: 'custom_bracket',
+    name: 'Custom Bracket',
+    shortName: 'Brackets',
+    material: 'pla',
+    filamentCost: 1,
+    durationMs: 12_000,
+    minPrinterLevel: 1,
+    rewardCoins: 85,
+    quickSellCoins: 42,
+    baseFailRate: 0.08,
+    accentColor: '#22d3ee',
+    tagline: 'CAD-fitted PLA mount',
+    isCustom: true,
+    requiredBlueprintId: 'stl_bracket',
+  },
+  {
+    id: 'custom_gearbox',
+    name: 'Planetary Gearbox',
+    shortName: 'Gearboxes',
+    material: 'pla',
+    filamentCost: 1,
+    durationMs: 16_000,
+    minPrinterLevel: 1,
+    rewardCoins: 125,
+    quickSellCoins: 60,
+    baseFailRate: 0.12,
+    accentColor: '#38bdf8',
+    tagline: 'Multi-gear CAD assembly',
+    isCustom: true,
+    requiredBlueprintId: 'stl_gearbox',
+  },
+  {
+    id: 'custom_enclosure',
+    name: 'Sensor Enclosure',
+    shortName: 'Enclosures',
+    material: 'petg',
+    filamentCost: 1,
+    durationMs: 18_000,
+    minPrinterLevel: 2,
+    rewardCoins: 185,
+    quickSellCoins: 90,
+    baseFailRate: 0.15,
+    accentColor: '#f59e0b',
+    tagline: 'Sealed PETG housing',
+    isCustom: true,
+    requiredBlueprintId: 'stl_enclosure',
+  },
+  {
+    id: 'custom_drone_pod',
+    name: 'Aero Drone Pod',
+    shortName: 'Drone Pods',
+    material: 'petg',
+    filamentCost: 1,
+    durationMs: 22_000,
+    minPrinterLevel: 2,
+    rewardCoins: 260,
+    quickSellCoins: 125,
+    baseFailRate: 0.18,
+    accentColor: '#fb7185',
+    tagline: 'Aerodynamic PETG shell',
+    isCustom: true,
+    requiredBlueprintId: 'stl_drone_pod',
+  },
 ];
+
+export const STANDARD_PRINT_ORDERS: PrintOrderConfig[] = PRINT_ORDERS.filter((o) => !o.isCustom);
+export const CUSTOM_PRINT_ORDERS: PrintOrderConfig[] = PRINT_ORDERS.filter((o) => o.isCustom);
 
 export const PRINT_ORDER_MAP: Record<OrderId, PrintOrderConfig> = PRINT_ORDERS.reduce(
   (acc, order) => {
@@ -369,6 +575,10 @@ export const ORDER_IDS: OrderId[] = [
   'phone_stand',
   'car_phone_mount',
   'drone_frame',
+  'custom_bracket',
+  'custom_gearbox',
+  'custom_enclosure',
+  'custom_drone_pod',
 ];
 
 /**
@@ -475,6 +685,73 @@ export const CONTRACT_TEMPLATES: ContractTemplate[] = [
     rewardGems: 16,
     requiresPetg: true,
   },
+  // CAD .STL-Only Orders (0 filament, 0 Barn slots)
+  {
+    id: 'cad_freelance_bracket',
+    customer: 'Robotics Lab (.STL)',
+    items: [{ blueprintId: 'stl_bracket', qty: 1 }],
+    rewardCoins: 140,
+    rewardGems: 4,
+    requiresCad: true,
+    orderKind: 'stl_only',
+  },
+  {
+    id: 'cad_freelance_gearbox',
+    customer: 'RC Modder (.STL)',
+    items: [{ blueprintId: 'stl_gearbox', qty: 1 }],
+    rewardCoins: 195,
+    rewardGems: 6,
+    requiresCad: true,
+    orderKind: 'stl_only',
+  },
+  {
+    id: 'cad_freelance_enclosure',
+    customer: 'IoT Startup (.STL)',
+    items: [{ blueprintId: 'stl_enclosure', qty: 1 }],
+    rewardCoins: 245,
+    rewardGems: 8,
+    requiresCad: true,
+    orderKind: 'stl_only',
+  },
+  // Custom Design + Print Orders (2x-3x payouts + bonus Gems)
+  {
+    id: 'custom_robotics_bracket',
+    customer: 'Prototype Studio',
+    items: [{ orderId: 'custom_bracket', qty: 2 }],
+    rewardCoins: 390,
+    rewardGems: 11,
+    requiresCad: true,
+    orderKind: 'custom_print',
+  },
+  {
+    id: 'custom_gearbox_run',
+    customer: 'Automation Shop',
+    items: [{ orderId: 'custom_gearbox', qty: 1 }],
+    rewardCoins: 295,
+    rewardGems: 9,
+    requiresCad: true,
+    orderKind: 'custom_print',
+  },
+  {
+    id: 'custom_sensor_batch',
+    customer: 'WeatherTech Co.',
+    items: [{ orderId: 'custom_enclosure', qty: 1 }],
+    rewardCoins: 420,
+    rewardGems: 14,
+    requiresPetg: true,
+    requiresCad: true,
+    orderKind: 'custom_print',
+  },
+  {
+    id: 'custom_drone_team',
+    customer: 'FPV Racing Team',
+    items: [{ orderId: 'custom_drone_pod', qty: 1 }],
+    rewardCoins: 580,
+    rewardGems: 20,
+    requiresPetg: true,
+    requiresCad: true,
+    orderKind: 'custom_print',
+  },
 ];
 
 export function createEmptyFilament(): FilamentStock {
@@ -519,7 +796,44 @@ export function createEmptyInventory(): FinishedInventory {
     phone_stand: 0,
     car_phone_mount: 0,
     drone_frame: 0,
+    custom_bracket: 0,
+    custom_gearbox: 0,
+    custom_enclosure: 0,
+    custom_drone_pod: 0,
   };
+}
+
+export function createEmptyCustomBlueprints(): CustomBlueprintsStock {
+  return {
+    stl_bracket: { count: 0, meshMultipliers: [] },
+    stl_gearbox: { count: 0, meshMultipliers: [] },
+    stl_enclosure: { count: 0, meshMultipliers: [] },
+    stl_drone_pod: { count: 0, meshMultipliers: [] },
+  };
+}
+
+export function getTotalCustomBlueprints(blueprints: CustomBlueprintsStock): number {
+  let total = 0;
+  for (const id of CUSTOM_BLUEPRINT_IDS) {
+    total += Math.max(0, Math.floor(blueprints[id]?.count ?? 0));
+  }
+  return total;
+}
+
+export function clampCadStationLevel(level: number | undefined): number {
+  if (typeof level !== 'number' || Number.isNaN(level)) return 1;
+  return Math.max(1, Math.min(MAX_CAD_STATION_LEVEL, Math.floor(level)));
+}
+
+export function getCadStationLevelConfig(level: number): CadStationLevelConfig {
+  const safe = clampCadStationLevel(level);
+  return CAD_STATION_LEVELS[safe - 1];
+}
+
+export function getNextCadUpgradeCost(currentLevel: number): number | null {
+  const safe = clampCadStationLevel(currentLevel);
+  if (safe >= MAX_CAD_STATION_LEVEL) return null;
+  return CAD_STATION_LEVELS[safe].upgradeCostCoins;
 }
 
 export function clampMachineLevel(level: number | undefined): number {
@@ -646,6 +960,7 @@ export function getNextStorageTier(currentTier: number): StorageUpgradeInfo | nu
  */
 export const XP_REWARDS = {
   spoolCollect: 1,
+  cadDesign: 2,
   printCollect: 3,
   tileUnlock: 10,
   contractBase: 15,
@@ -656,7 +971,7 @@ export const LEVEL_MILESTONES: Record<number, string> = {
   2: 'Machine Lv.2 Upgrades',
   3: 'PETG Filament',
   4: 'Machine Lv.4 Upgrades',
-  5: 'CAD Workstation (Coming Soon)',
+  5: 'CAD Workstation Unlocked!',
 };
 
 export const BASE_POWER_WATTS = 800;
@@ -692,9 +1007,15 @@ export function getXpForNextLevel(level: number): number {
   return Math.round(50 * Math.pow(1.45, safe - 1));
 }
 
-export function getContractXpReward(items: ContractRequirement[]): number {
+export function getContractXpReward(
+  items: ContractRequirement[],
+  orderKind?: ContractOrderKind,
+): number {
   const totalItems = items.reduce((sum, req) => sum + Math.max(0, req.qty), 0);
-  return XP_REWARDS.contractBase + totalItems * XP_REWARDS.contractPerItem;
+  const base = XP_REWARDS.contractBase + totalItems * XP_REWARDS.contractPerItem;
+  if (orderKind === 'custom_print') return Math.round(base * 1.5);
+  if (orderKind === 'stl_only') return Math.round(base * 1.2);
+  return base;
 }
 
 /** Deterministic sparse clutter hash (~35% of locked tiles get props; ~65% stay clean dark floor) */

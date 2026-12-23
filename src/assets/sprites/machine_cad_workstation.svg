@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 124" width="128" height="124">
+  <!-- Ground shadow -->
+  <polygon points="64.0,70.0 108.0,92.0 64.0,114.0 20.0,92.0" fill="#0f172a" fill-opacity="0.24" />
+  <!-- Desk legs -->
+  <polygon points="26.0,76.0 32.0,79.0 32.0,94.0 26.0,91.0" fill="#1e293b" />
+  <polygon points="64.0,95.0 70.0,92.0 70.0,107.0 64.0,110.0" fill="#0f172a" />
+  <polygon points="58.0,92.0 64.0,95.0 64.0,110.0 58.0,107.0" fill="#1e293b" />
+  <polygon points="96.0,76.0 102.0,73.0 102.0,88.0 96.0,91.0" fill="#0f172a" />
+  <!-- Desk surface (isometric slab) -->
+  <polygon points="22.0,68.0 64.0,89.0 64.0,95.0 22.0,74.0" fill="#334155" />
+  <polygon points="64.0,89.0 106.0,68.0 106.0,74.0 64.0,95.0" fill="#1e293b" />
+  <polygon points="64.0,47.0 106.0,68.0 64.0,89.0 22.0,68.0" fill="#475569" />
+  <!-- Cyan desk accent trim -->
+  <polygon points="22.0,72.0 64.0,93.0 64.0,95.0 22.0,74.0" fill="#06b6d4" />
+  <polygon points="64.0,93.0 106.0,72.0 106.0,74.0 64.0,95.0" fill="#0891b2" />
+  <!-- PC Tower on right corner of desk -->
+  <polygon points="82.0,48.0 94.0,54.0 94.0,72.0 82.0,66.0" fill="#1e293b" />
+  <polygon points="94.0,54.0 102.0,50.0 102.0,68.0 94.0,72.0" fill="#0f172a" />
+  <polygon points="90.0,44.0 102.0,50.0 94.0,54.0 82.0,48.0" fill="#334155" />
+  <line x1="85.0" y1="53.0" x2="91.0" y2="56.0" stroke="#22d3ee" stroke-width="1.5" stroke-linecap="round" />
+  <circle cx="86.0" cy="62.0" r="1.5" fill="#22d3ee" />
+  <!-- Dual Monitor Stand -->
+  <polygon points="48.0,56.0 54.0,59.0 54.0,64.0 48.0,61.0" fill="#0f172a" />
+  <polygon points="54.0,59.0 60.0,56.0 60.0,61.0 54.0,64.0" fill="#1e293b" />
+  <!-- Left CAD Monitor -->
+  <polygon points="30.0,32.0 56.0,45.0 56.0,63.0 30.0,50.0" fill="#0f172a" />
+  <polygon points="30.0,32.0 56.0,45.0 58.0,44.0 32.0,31.0" fill="#334155" />
+  <polygon points="32.0,35.0 54.0,46.0 54.0,60.0 32.0,49.0" fill="#083344" />
+  <!-- Wireframe cube on left screen -->
+  <polygon points="43.0,42.0 49.0,45.0 43.0,48.0 37.0,45.0" fill="none" stroke="#22d3ee" stroke-width="1.1" />
+  <polygon points="37.0,45.0 43.0,48.0 43.0,54.0 37.0,51.0" fill="none" stroke="#22d3ee" stroke-width="1.1" />
+  <polygon points="43.0,48.0 49.0,45.0 49.0,51.0 43.0,54.0" fill="none" stroke="#06b6d4" stroke-width="1.1" />
+  <!-- Right CAD Monitor -->
+  <polygon points="58.0,45.0 80.0,34.0 80.0,52.0 58.0,63.0" fill="#1e293b" />
+  <polygon points="56.0,44.0 78.0,33.0 80.0,34.0 58.0,45.0" fill="#475569" />
+  <polygon points="60.0,46.0 78.0,37.0 78.0,50.0 60.0,59.0" fill="#083344" />
+  <!-- Wireframe grid lines on right screen -->
+  <line x1="63.0" y1="49.0" x2="75.0" y2="43.0" stroke="#38bdf8" stroke-width="1.0" stroke-linecap="round" />
+  <line x1="63.0" y1="53.0" x2="75.0" y2="47.0" stroke="#22d3ee" stroke-width="1.0" stroke-linecap="round" />
+  <line x1="63.0" y1="56.0" x2="71.0" y2="52.0" stroke="#67e8f9" stroke-width="1.0" stroke-linecap="round" />
+  <!-- Desk Pad & Keyboard -->
+  <polygon points="52.0,66.0 74.0,77.0 62.0,83.0 40.0,72.0" fill="#0f172a" />
+  <polygon points="52.0,68.0 69.0,76.5 63.0,79.5 46.0,71.0" fill="#334155" />
+  <line x1="49.0" y1="71.5" x2="64.0" y2="79.0" stroke="#67e8f9" stroke-width="0.9" stroke-linecap="round" />
+  <!-- Mouse -->
+  <polygon points="71.0,72.0 75.0,74.0 72.0,76.0 68.0,74.0" fill="#38bdf8" />
+  <!-- Crisp desk highlights -->
+  <line x1="22.0" y1="68.0" x2="64.0" y2="89.0" stroke="#64748b" stroke-width="1.0" stroke-linecap="round" />
+  <line x1="64.0" y1="89.0" x2="106.0" y2="68.0" stroke="#475569" stroke-width="1.0" stroke-linecap="round" />
+</svg>
