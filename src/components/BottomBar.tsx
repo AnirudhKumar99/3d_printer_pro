@@ -177,6 +177,7 @@ export function BottomBar() {
             <div className="flex-1 flex items-center gap-2 overflow-x-auto pr-2 border-r border-slate-700/80">
               <button
                 type="button"
+                data-tutorial-target="pla-bag"
                 onPointerDown={(e) => handleBagPointerDown('pla', e)}
                 className={`hud-bar-btn shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-xl border text-left transition select-none touch-none min-h-[50px] cursor-grab active:cursor-grabbing ${
                   draggingMaterial === 'pla'

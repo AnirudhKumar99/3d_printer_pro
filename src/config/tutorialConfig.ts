@@ -1,12 +1,14 @@
 /**
  * Centralized, data-driven tutorial & contextual tip registry for PrintFarm.
  * All onboarding steps and one-time feature tips MUST be registered here
- * and rendered strictly via `src/components/TutorialPopup.tsx`.
+ * and rendered strictly via `src/components/TutorialPopup.tsx` and
+ * `src/components/TutorialOverlay.tsx`.
  */
 export type CoreTutorialStepId =
   | 'load_raw'
   | 'collect_spool'
-  | 'start_print'
+  | 'select_printer'
+  | 'pick_recipe'
   | 'collect_print'
   | 'deliver_order';
 
@@ -31,6 +33,7 @@ export type TutorialTargetHint =
   | 'pla_bag'
   | 'extruder'
   | 'printer'
+  | 'recipe'
   | 'deliver_order'
   | 'frontier_tile'
   | 'power_gauge'
@@ -43,6 +46,7 @@ export interface CoreTutorialStep {
   instruction: string;
   iconId: TutorialIconId;
   targetHint: TutorialTargetHint;
+  gesture: 'drag' | 'tap';
 }
 
 export interface ContextualTipConfig {
@@ -53,41 +57,57 @@ export interface ContextualTipConfig {
   targetHint: TutorialTargetHint;
 }
 
+/** One-time XP bonus awarded on finishing the final core step so fresh players hit Level 2 cleanly */
+export const TUTORIAL_COMPLETION_BONUS_XP = 25;
+
 export const CORE_TUTORIAL_STEPS: CoreTutorialStep[] = [
   {
     id: 'load_raw',
-    title: 'Load Raw Material',
+    title: 'Drag PLA Bag → Extruder',
     instruction: 'Drag the PLA bag onto the Extruder.',
     iconId: 'pla_bag',
     targetHint: 'pla_bag',
+    gesture: 'drag',
   },
   {
     id: 'collect_spool',
-    title: 'Collect Spool',
+    title: 'Collect Finished Spool',
     instruction: 'Once ready, tap or sweep the finished spool into your Barn.',
     iconId: 'spool',
     targetHint: 'extruder',
+    gesture: 'tap',
   },
   {
-    id: 'start_print',
-    title: 'Start a Print',
-    instruction: 'Tap your 3D Printer and pick a part matching a Customer Order.',
+    id: 'select_printer',
+    title: 'Open 3D Printer',
+    instruction: 'Tap your 3D Printer to open Print Orders.',
     iconId: 'printer',
     targetHint: 'printer',
+    gesture: 'tap',
+  },
+  {
+    id: 'pick_recipe',
+    title: 'Pick Matching Part',
+    instruction: 'Tap the highlighted recipe matching a Customer Order.',
+    iconId: 'print_part',
+    targetHint: 'recipe',
+    gesture: 'tap',
   },
   {
     id: 'collect_print',
-    title: 'Collect Print',
-    instruction: 'Once finished, sweep the printed part into your Barn.',
+    title: 'Collect Finished Print',
+    instruction: 'Once ready, tap or sweep the finished print into your Barn.',
     iconId: 'print_part',
     targetHint: 'printer',
+    gesture: 'tap',
   },
   {
     id: 'deliver_order',
     title: 'Deliver Order',
-    instruction: 'Tap the Send button on a Customer Order card for Coins, Gems & XP.',
+    instruction: 'Tap the Send button on a fulfilled Customer Order card.',
     iconId: 'send_order',
     targetHint: 'deliver_order',
+    gesture: 'tap',
   },
 ];
 

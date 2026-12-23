@@ -31,7 +31,9 @@ import {
   notifyCameraListeners,
   registerCameraControls,
   registerClientToGrid,
+  registerMachineAnchorResolver,
   type CameraSnapshot,
+  type TutorialAnchorRect,
 } from './gridBridge';
 import { preloadSvgTextures, TEX_SCALE, TEXTURE_KEYS } from './textures';
 
@@ -105,6 +107,7 @@ export class PrintFarmScene extends Phaser.Scene {
   private spawnedFeedbackIds = new Set<number>();
   private unsubscribeStore: (() => void) | null = null;
   private unregisterGridBridge: (() => void) | null = null;
+  private unregisterAnchorBridge: (() => void) | null = null;
   private unregisterCameraBridge: (() => void) | null = null;
   private cameraTween: Phaser.Tweens.Tween | null = null;
   private targetCameraZoom: number | null = null;
@@ -195,6 +198,10 @@ export class PrintFarmScene extends Phaser.Scene {
       resetView: () => this.resetCameraView(),
       getSnapshot: () => this.getCameraSnapshot(),
     });
+
+    this.unregisterAnchorBridge = registerMachineAnchorResolver((type) =>
+      this.getMachineScreenAnchor(type),
+    );
 
     // Sync initial store state
     this.syncFromStore();
@@ -419,6 +426,8 @@ export class PrintFarmScene extends Phaser.Scene {
     this.isDestroyed = true;
     this.unregisterGridBridge?.();
     this.unregisterGridBridge = null;
+    this.unregisterAnchorBridge?.();
+    this.unregisterAnchorBridge = null;
     this.unregisterCameraBridge?.();
     this.unregisterCameraBridge = null;
     this.cameraTween?.stop();
@@ -2252,7 +2261,7 @@ export class PrintFarmScene extends Phaser.Scene {
     if (step.id === 'load_raw' || step.id === 'collect_spool') {
       targetType = 'recycler';
       color = 0x22d3ee;
-    } else if (step.id === 'start_print' || step.id === 'collect_print') {
+    } else if (step.id === 'select_printer' || step.id === 'collect_print') {
       targetType = 'printer';
       color = 0xfbbf24;
     }
@@ -2282,5 +2291,60 @@ export class PrintFarmScene extends Phaser.Scene {
         this.tutorialRingGfx.strokePath();
       }
     }
+  }
+
+  private getMachineScreenAnchor(type: MachineType): TutorialAnchorRect | null {
+    if (this.isDestroyed || !this.game?.canvas || !this.cameras?.main) return null;
+    const state = useGameStore.getState();
+    const now = Date.now();
+    let best: MachineEntity | null = null;
+    let bestScore = -1;
+
+    for (let r = 0; r < GRID_ROWS; r++) {
+      for (let c = 0; c < GRID_COLS; c++) {
+        const cell = state.grid[r]?.[c];
+        if (!cell || cell.type !== type) continue;
+        const ready = Boolean(cell.job && isJobComplete(cell.job, now));
+        const working = Boolean(cell.job && !isJobComplete(cell.job, now));
+        const score = ready ? 3 : !cell.job ? 2 : working ? 1 : 0;
+        if (score > bestScore) {
+          bestScore = score;
+          best = cell;
+        }
+      }
+    }
+    if (!best) return null;
+
+    const cam = this.cameras.main;
+    const rect = this.game.canvas.getBoundingClientRect();
+    const scaleX = rect.width / this.scale.width;
+    const scaleY = rect.height / this.scale.height;
+
+    const toClient = (wx: number, wy: number) => ({
+      x: rect.left + ((wx - cam.scrollX - cam.width * 0.5) * cam.zoom + cam.width * 0.5) * scaleX,
+      y: rect.top + ((wy - cam.scrollY - cam.height * 0.5) * cam.zoom + cam.height * 0.5) * scaleY,
+    });
+
+    const pos = this.isoToScreen(best.row, best.col);
+    const bodyCenterWorldY = pos.y - (type === 'recycler' ? 38 : 44) * this.gridScale;
+    const bodyCenter = toClient(pos.x, bodyCenterWorldY);
+    const visual = this.machineVisuals.get(best.id);
+    const isReady = Boolean(best.job && isJobComplete(best.job, now));
+    const isWorking = Boolean(best.job && !isReady);
+    const headOffsetY = (type === 'recycler' ? 78 : 90) * this.gridScale;
+    const pickupWorldY = visual?.pickup.visible
+      ? visual.pickup.y
+      : pos.y - headOffsetY - 14 * this.gridScale;
+    const pickupClient = toClient(pos.x, pickupWorldY);
+
+    return {
+      x: bodyCenter.x,
+      y: bodyCenter.y,
+      w: Math.max(46, 92 * this.gridScale * cam.zoom * scaleX),
+      h: Math.max(46, 86 * this.gridScale * cam.zoom * scaleY),
+      pickupY: pickupClient.y,
+      isReady,
+      isWorking,
+    };
   }
 }

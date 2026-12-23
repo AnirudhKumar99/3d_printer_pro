@@ -105,7 +105,7 @@ export function TutorialPopup() {
 
   return (
     <div
-      className={`pointer-events-none absolute inset-x-0 z-30 flex justify-center px-3 transition-[top] duration-200 ${
+      className={`pointer-events-none absolute inset-x-0 z-50 flex justify-center px-3 transition-[top] duration-200 ${
         recentLevelUp ? 'top-[88px]' : 'hud-tutorial-top'
       }`}
     >

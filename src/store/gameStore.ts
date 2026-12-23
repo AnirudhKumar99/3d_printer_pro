@@ -2,6 +2,7 @@ import { create } from 'zustand';
 import { soundEngine } from '../audio/soundEngine';
 import {
   CORE_TUTORIAL_STEPS,
+  TUTORIAL_COMPLETION_BONUS_XP,
   getCoreTutorialStepIndex,
   isContextualTipId,
   type ContextualTipId,
@@ -145,6 +146,7 @@ export interface PersistedGameState {
   tutorialStepIndex: number;
   tutorialCompleted: boolean;
   tutorialDismissed: boolean;
+  tutorialRewardClaimed: boolean;
   seenTips: ContextualTipId[];
   savedAt: number;
 }
@@ -271,6 +273,7 @@ export interface GameState {
   tutorialStepIndex: number;
   tutorialCompleted: boolean;
   tutorialDismissed: boolean;
+  tutorialRewardClaimed: boolean;
   seenTips: ContextualTipId[];
   activeTipId: ContextualTipId | null;
   pendingFeedback: FloatingFeedback[];
@@ -389,6 +392,7 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
     tutorialStepIndex: 0,
     tutorialCompleted: false,
     tutorialDismissed: false,
+    tutorialRewardClaimed: false,
     seenTips: [],
     activeTipId: null,
     lastSavedAt: Date.now(),
@@ -734,6 +738,7 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
     let tutorialStepIndex = 0;
     let tutorialCompleted = false;
     let tutorialDismissed = false;
+    let tutorialRewardClaimed = false;
     let seenTips: ContextualTipId[] = [];
     if (detectedSaveVersion < 6) {
       const hasProgress =
@@ -747,6 +752,7 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
         tutorialStepIndex = CORE_TUTORIAL_STEPS.length;
         tutorialCompleted = true;
         tutorialDismissed = true;
+        tutorialRewardClaimed = true;
       }
     } else {
       const raw = parsed as Partial<PersistedGameState>;
@@ -756,6 +762,7 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
           : 0;
       tutorialCompleted = Boolean(raw.tutorialCompleted);
       tutorialDismissed = Boolean(raw.tutorialDismissed);
+      tutorialRewardClaimed = Boolean(raw.tutorialRewardClaimed) || tutorialCompleted;
       if (Array.isArray(raw.seenTips)) {
         seenTips = raw.seenTips.filter(isContextualTipId);
       }
@@ -797,6 +804,7 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       tutorialStepIndex,
       tutorialCompleted,
       tutorialDismissed,
+      tutorialRewardClaimed,
       seenTips,
       activeTipId: null,
       lastSavedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
@@ -832,6 +840,7 @@ function writePersistedState(state: GameState): number {
       tutorialStepIndex: state.tutorialStepIndex,
       tutorialCompleted: state.tutorialCompleted,
       tutorialDismissed: state.tutorialDismissed,
+      tutorialRewardClaimed: state.tutorialRewardClaimed,
       seenTips: state.seenTips,
       savedAt,
     };
@@ -1061,6 +1070,9 @@ export const useGameStore = create<GameStore>((set, get) => {
         movingMachineCoords: null,
         frontierConfirmTile: null,
       });
+      if (cell.type === 'printer' && !cell.job) {
+        get().advanceTutorialStep('select_printer');
+      }
     },
 
     setInspectorTab: (tab) => {
@@ -1068,7 +1080,17 @@ export const useGameStore = create<GameStore>((set, get) => {
     },
 
     closeInspector: () => {
-      set({ selectedMachineCoords: null });
+      const state = get();
+      const currentStep = CORE_TUTORIAL_STEPS[state.tutorialStepIndex];
+      const dropBack =
+        !state.tutorialCompleted && !state.tutorialDismissed && currentStep?.id === 'pick_recipe';
+      const nextStepIdx = dropBack
+        ? getCoreTutorialStepIndex('select_printer')
+        : state.tutorialStepIndex;
+      set({
+        selectedMachineCoords: null,
+        tutorialStepIndex: nextStepIdx,
+      });
     },
 
     startMoveMode: (row, col) => {
@@ -1141,10 +1163,19 @@ export const useGameStore = create<GameStore>((set, get) => {
         nextInventory[req.orderId] = Math.max(0, nextInventory[req.orderId] - req.qty);
       }
 
-      const xpRes = applyXpGain(state.level, state.xp, getContractXpReward(contract.items));
+      const isFinishingTutorial =
+        !state.tutorialCompleted &&
+        !state.tutorialDismissed &&
+        !state.tutorialRewardClaimed &&
+        CORE_TUTORIAL_STEPS[state.tutorialStepIndex]?.id === 'deliver_order';
+      const xpGain =
+        getContractXpReward(contract.items) +
+        (isFinishingTutorial ? TUTORIAL_COMPLETION_BONUS_XP : 0);
+      const xpRes = applyXpGain(state.level, state.xp, xpGain);
       const nextCoins = state.coins + contract.rewardCoins + xpRes.bonusCoins;
       const nextGems = state.gems + contract.rewardGems + xpRes.bonusGems;
       const nextRecentLevelUp = xpRes.levelUp ?? state.recentLevelUp;
+      const nextRewardClaimed = state.tutorialRewardClaimed || isFinishingTutorial;
       const exclude = getOtherActiveTemplateIds(state.activeContracts, slotIndex);
       exclude.add(contract.templateId);
       const nextContracts = state.activeContracts.map((s, idx) =>
@@ -1165,6 +1196,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         gems: nextGems,
         finishedInventory: nextInventory,
         activeContracts: nextContracts,
+        tutorialRewardClaimed: nextRewardClaimed,
       };
       const savedAt = writePersistedState(updated);
       set({
@@ -1175,6 +1207,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         gems: nextGems,
         finishedInventory: nextInventory,
         activeContracts: nextContracts,
+        tutorialRewardClaimed: nextRewardClaimed,
         lastSavedAt: savedAt,
       });
       soundEngine.play('orderDeliver');
@@ -1898,7 +1931,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         lastSavedAt: savedAt,
       });
       soundEngine.play('bagDrop');
-      get().advanceTutorialStep('start_print');
+      get().advanceTutorialStep('pick_recipe');
       return true;
     },
 

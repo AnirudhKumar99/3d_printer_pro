@@ -82,6 +82,7 @@ export function OrderBoard() {
     return (
       <button
         type="button"
+        data-tutorial-target="orders-toggle"
         onClick={() => setMobileOpen(true)}
         className="pointer-events-auto absolute left-3 z-20 flex items-center gap-1.5 px-3 py-2 rounded-full bg-slate-900/92 hover:bg-slate-800 backdrop-blur-md border border-slate-700/90 shadow-xl text-xs font-extrabold text-slate-100 active:scale-95 transition"
         style={{
@@ -312,6 +313,8 @@ export function OrderBoard() {
 
                   <button
                     type="button"
+                    data-tutorial-target={`order-send-${contract.items[0]?.orderId ?? idx}`}
+                    data-tutorial-deliverable={deliverable ? 'true' : 'false'}
                     disabled={!deliverable}
                     onClick={() => deliverContract(idx)}
                     title={deliverable ? 'Deliver Order' : 'Order in progress'}

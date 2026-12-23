@@ -241,3 +241,42 @@
 .animate-tutorial-ring {
   animation: tutorial-ring 1.35s ease-in-out infinite;
 }
+
+@keyframes tut-dash-march {
+  from {
+    stroke-dashoffset: 30;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes tut-svg-pulse {
+  0%, 100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes tut-hand-bounce {
+  0%, 100% {
+    margin-top: 0;
+  }
+  50% {
+    margin-top: -8px;
+  }
+}
+
+.animate-tut-dash {
+  animation: tut-dash-march 0.9s linear infinite;
+}
+
+.animate-tut-svg-pulse {
+  animation: tut-svg-pulse 1.25s ease-in-out infinite;
+}
+
+.animate-tut-hand-bounce {
+  animation: tut-hand-bounce 0.95s ease-in-out infinite;
+}
