@@ -458,6 +458,7 @@ export function InspectorDrawer() {
                   <button
                     key={order.id}
                     type="button"
+                    data-tutorial-target={`recipe-${order.id}`}
                     disabled={!canStart}
                     onClick={() => startPrintOrder(machine.row, machine.col, order.id)}
                     title={`${order.name} — ${order.filamentCost} ${order.material.toUpperCase()} ${order.filamentCost === 1 ? 'Spool' : 'Spools'} • ${formatDurationCompact(scaled.durationMs)} • ${failPctLabel}`}

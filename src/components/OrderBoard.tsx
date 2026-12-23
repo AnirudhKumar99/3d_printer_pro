@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { PRINT_ORDER_MAP, PRINT_ORDERS } from '../config/gameConfig';
+import { CORE_TUTORIAL_STEPS } from '../config/tutorialConfig';
 import { ItemIcon } from '../assets/itemIcons';
 import {
   canDeliverContract,
@@ -28,6 +29,12 @@ export function OrderBoard() {
   const petgUnlocked = useGameStore((s) => s.petgUnlocked);
   const deliverContract = useGameStore((s) => s.deliverContract);
   const skipContract = useGameStore((s) => s.skipContract);
+  const highlightDeliver = useGameStore(
+    (s) =>
+      !s.tutorialDismissed &&
+      !s.tutorialCompleted &&
+      CORE_TUTORIAL_STEPS[s.tutorialStepIndex]?.targetHint === 'deliver_order',
+  );
 
   const [isCompact, setIsCompact] = useState(isCompactViewport);
   const [mobileOpen, setMobileOpen] = useState(false);
@@ -75,6 +82,7 @@ export function OrderBoard() {
     return (
       <button
         type="button"
+        data-tutorial-target="orders-toggle"
         onClick={() => setMobileOpen(true)}
         className="pointer-events-auto absolute left-3 z-20 flex items-center gap-1.5 px-3 py-2 rounded-full bg-slate-900/92 hover:bg-slate-800 backdrop-blur-md border border-slate-700/90 shadow-xl text-xs font-extrabold text-slate-100 active:scale-95 transition"
         style={{
@@ -305,13 +313,17 @@ export function OrderBoard() {
 
                   <button
                     type="button"
+                    data-tutorial-target={`order-send-${contract.items[0]?.orderId ?? idx}`}
+                    data-tutorial-deliverable={deliverable ? 'true' : 'false'}
                     disabled={!deliverable}
                     onClick={() => deliverContract(idx)}
                     title={deliverable ? 'Deliver Order' : 'Order in progress'}
                     aria-label={deliverable ? 'Deliver Order' : 'Order in progress'}
                     className={`w-8 sm:w-9 shrink-0 rounded-xl border flex items-center justify-center transition ${
                       deliverable
-                        ? 'cursor-pointer bg-emerald-500 hover:bg-emerald-400 text-white border-emerald-300/85 shadow-md shadow-emerald-500/25 active:scale-95'
+                        ? highlightDeliver
+                          ? 'cursor-pointer bg-emerald-500 hover:bg-emerald-400 text-white border-amber-200 ring-2 ring-amber-300/95 animate-tutorial-ring shadow-md shadow-emerald-500/35 active:scale-95'
+                          : 'cursor-pointer bg-emerald-500 hover:bg-emerald-400 text-white border-emerald-300/85 shadow-md shadow-emerald-500/25 active:scale-95'
                         : 'cursor-not-allowed bg-slate-900/75 text-slate-600 border-slate-700/60 opacity-75'
                     }`}
                   >

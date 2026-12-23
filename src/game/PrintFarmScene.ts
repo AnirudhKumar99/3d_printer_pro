@@ -26,11 +26,14 @@ import {
   type MachineStatus,
 } from '../store/gameStore';
 import { soundEngine } from '../audio/soundEngine';
+import { CORE_TUTORIAL_STEPS } from '../config/tutorialConfig';
 import {
   notifyCameraListeners,
   registerCameraControls,
   registerClientToGrid,
+  registerMachineAnchorResolver,
   type CameraSnapshot,
+  type TutorialAnchorRect,
 } from './gridBridge';
 import { preloadSvgTextures, TEX_SCALE, TEXTURE_KEYS } from './textures';
 
@@ -98,11 +101,13 @@ export class PrintFarmScene extends Phaser.Scene {
   private frontierGraphics!: Phaser.GameObjects.Graphics;
   private hoverDiamond!: Phaser.GameObjects.Graphics;
   private selectionDiamond!: Phaser.GameObjects.Graphics;
+  private tutorialRingGfx!: Phaser.GameObjects.Graphics;
 
   private machineVisuals = new Map<string, MachineVisual>();
   private spawnedFeedbackIds = new Set<number>();
   private unsubscribeStore: (() => void) | null = null;
   private unregisterGridBridge: (() => void) | null = null;
+  private unregisterAnchorBridge: (() => void) | null = null;
   private unregisterCameraBridge: (() => void) | null = null;
   private cameraTween: Phaser.Tweens.Tween | null = null;
   private targetCameraZoom: number | null = null;
@@ -155,6 +160,7 @@ export class PrintFarmScene extends Phaser.Scene {
     this.frontierGraphics = this.add.graphics().setDepth(-46);
     this.selectionDiamond = this.add.graphics().setDepth(-45);
     this.hoverDiamond = this.add.graphics().setDepth(-40);
+    this.tutorialRingGfx = this.add.graphics().setDepth(-35);
     this.sweepTrailGraphics = this.add.graphics().setDepth(1300);
 
     this.createFloorGrid();
@@ -192,6 +198,10 @@ export class PrintFarmScene extends Phaser.Scene {
       resetView: () => this.resetCameraView(),
       getSnapshot: () => this.getCameraSnapshot(),
     });
+
+    this.unregisterAnchorBridge = registerMachineAnchorResolver((type) =>
+      this.getMachineScreenAnchor(type),
+    );
 
     // Sync initial store state
     this.syncFromStore();
@@ -416,6 +426,8 @@ export class PrintFarmScene extends Phaser.Scene {
     this.isDestroyed = true;
     this.unregisterGridBridge?.();
     this.unregisterGridBridge = null;
+    this.unregisterAnchorBridge?.();
+    this.unregisterAnchorBridge = null;
     this.unregisterCameraBridge?.();
     this.unregisterCameraBridge = null;
     this.cameraTween?.stop();
@@ -2205,6 +2217,7 @@ export class PrintFarmScene extends Phaser.Scene {
     const now = Date.now();
     this.renderSweepTrail(now);
     const state = useGameStore.getState();
+    this.renderTutorialTargetHighlight(now, state);
     // Roll any newly completed jobs once on frame transition
     for (let r = 0; r < GRID_ROWS; r++) {
       let resolved = false;
@@ -2231,5 +2244,107 @@ export class PrintFarmScene extends Phaser.Scene {
         }
       }
     }
+  }
+
+  private renderTutorialTargetHighlight(
+    now: number,
+    state: ReturnType<typeof useGameStore.getState>,
+  ): void {
+    if (!this.tutorialRingGfx) return;
+    this.tutorialRingGfx.clear();
+    if (state.tutorialDismissed || state.tutorialCompleted) return;
+    const step = CORE_TUTORIAL_STEPS[state.tutorialStepIndex];
+    if (!step) return;
+
+    let targetType: MachineType | null = null;
+    let color = 0x22d3ee;
+    if (step.id === 'load_raw' || step.id === 'collect_spool') {
+      targetType = 'recycler';
+      color = 0x22d3ee;
+    } else if (step.id === 'select_printer' || step.id === 'collect_print') {
+      targetType = 'printer';
+      color = 0xfbbf24;
+    }
+    if (!targetType) return;
+
+    const pulse = 0.5 + 0.5 * Math.sin(now * 0.0065);
+    const s = this.gridScale;
+    const hw = TILE_W * (0.48 + pulse * 0.06) * s;
+    const hh = TILE_H * (0.48 + pulse * 0.06) * s;
+    const alpha = 0.45 + pulse * 0.5;
+    const lineW = Math.max(1.8, (2.6 + pulse * 1.4) * s);
+
+    for (let r = 0; r < GRID_ROWS; r++) {
+      for (let c = 0; c < GRID_COLS; c++) {
+        const cell = state.grid[r]?.[c];
+        if (!cell || cell.type !== targetType) continue;
+        const pos = this.isoToScreen(r, c);
+        this.tutorialRingGfx.fillStyle(color, 0.1 + pulse * 0.12);
+        this.tutorialRingGfx.lineStyle(lineW, color, alpha);
+        this.tutorialRingGfx.beginPath();
+        this.tutorialRingGfx.moveTo(pos.x, pos.y - hh);
+        this.tutorialRingGfx.lineTo(pos.x + hw, pos.y);
+        this.tutorialRingGfx.lineTo(pos.x, pos.y + hh);
+        this.tutorialRingGfx.lineTo(pos.x - hw, pos.y);
+        this.tutorialRingGfx.closePath();
+        this.tutorialRingGfx.fillPath();
+        this.tutorialRingGfx.strokePath();
+      }
+    }
+  }
+
+  private getMachineScreenAnchor(type: MachineType): TutorialAnchorRect | null {
+    if (this.isDestroyed || !this.game?.canvas || !this.cameras?.main) return null;
+    const state = useGameStore.getState();
+    const now = Date.now();
+    let best: MachineEntity | null = null;
+    let bestScore = -1;
+
+    for (let r = 0; r < GRID_ROWS; r++) {
+      for (let c = 0; c < GRID_COLS; c++) {
+        const cell = state.grid[r]?.[c];
+        if (!cell || cell.type !== type) continue;
+        const ready = Boolean(cell.job && isJobComplete(cell.job, now));
+        const working = Boolean(cell.job && !isJobComplete(cell.job, now));
+        const score = ready ? 3 : !cell.job ? 2 : working ? 1 : 0;
+        if (score > bestScore) {
+          bestScore = score;
+          best = cell;
+        }
+      }
+    }
+    if (!best) return null;
+
+    const cam = this.cameras.main;
+    const rect = this.game.canvas.getBoundingClientRect();
+    const scaleX = rect.width / this.scale.width;
+    const scaleY = rect.height / this.scale.height;
+
+    const toClient = (wx: number, wy: number) => ({
+      x: rect.left + ((wx - cam.scrollX - cam.width * 0.5) * cam.zoom + cam.width * 0.5) * scaleX,
+      y: rect.top + ((wy - cam.scrollY - cam.height * 0.5) * cam.zoom + cam.height * 0.5) * scaleY,
+    });
+
+    const pos = this.isoToScreen(best.row, best.col);
+    const bodyCenterWorldY = pos.y - (type === 'recycler' ? 38 : 44) * this.gridScale;
+    const bodyCenter = toClient(pos.x, bodyCenterWorldY);
+    const visual = this.machineVisuals.get(best.id);
+    const isReady = Boolean(best.job && isJobComplete(best.job, now));
+    const isWorking = Boolean(best.job && !isReady);
+    const headOffsetY = (type === 'recycler' ? 78 : 90) * this.gridScale;
+    const pickupWorldY = visual?.pickup.visible
+      ? visual.pickup.y
+      : pos.y - headOffsetY - 14 * this.gridScale;
+    const pickupClient = toClient(pos.x, pickupWorldY);
+
+    return {
+      x: bodyCenter.x,
+      y: bodyCenter.y,
+      w: Math.max(46, 92 * this.gridScale * cam.zoom * scaleX),
+      h: Math.max(46, 86 * this.gridScale * cam.zoom * scaleY),
+      pickupY: pickupClient.y,
+      isReady,
+      isWorking,
+    };
   }
 }

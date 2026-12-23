@@ -1,11 +1,23 @@
 /**
  * Tiny zero-Phaser-import bridge allowing React UI & pointer drags to query
- * the isometric grid and drive camera zoom/reset controls cleanly.
+ * the isometric grid, resolve tutorial machine anchors, and drive camera zoom/reset controls.
  */
 export type ClientToGridFn = (
   clientX: number,
   clientY: number,
 ) => { row: number; col: number } | null;
+
+export interface TutorialAnchorRect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  pickupY?: number;
+  isReady?: boolean;
+  isWorking?: boolean;
+}
+
+export type MachineAnchorFn = (type: 'recycler' | 'printer') => TutorialAnchorRect | null;
 
 export interface CameraSnapshot {
   zoom: number;
@@ -29,6 +41,7 @@ const DEFAULT_CAMERA_SNAPSHOT: CameraSnapshot = {
 };
 
 let activeResolver: ClientToGridFn | null = null;
+let activeMachineAnchor: MachineAnchorFn | null = null;
 let activeCameraControls: CameraControls | null = null;
 const cameraListeners = new Set<(snapshot: CameraSnapshot) => void>();
 
@@ -46,6 +59,19 @@ export function resolveClientToGrid(
   clientY: number,
 ): { row: number; col: number } | null {
   return activeResolver ? activeResolver(clientX, clientY) : null;
+}
+
+export function registerMachineAnchorResolver(fn: MachineAnchorFn): () => void {
+  activeMachineAnchor = fn;
+  return () => {
+    if (activeMachineAnchor === fn) {
+      activeMachineAnchor = null;
+    }
+  };
+}
+
+export function resolveMachineAnchor(type: 'recycler' | 'printer'): TutorialAnchorRect | null {
+  return activeMachineAnchor ? activeMachineAnchor(type) : null;
 }
 
 export function registerCameraControls(controls: CameraControls): () => void {

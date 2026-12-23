@@ -13,7 +13,15 @@ import {
 } from '../config/gameConfig';
 import { soundEngine } from '../audio/soundEngine';
 import { useGameStore } from '../store/gameStore';
-import { BoltIcon, CoinIcon, GemIcon, SoundOffIcon, SoundOnIcon, StarIcon } from './Icons';
+import {
+  BoltIcon,
+  CoinIcon,
+  GemIcon,
+  HelpIcon,
+  SoundOffIcon,
+  SoundOnIcon,
+  StarIcon,
+} from './Icons';
 
 function StorageBoxIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
@@ -60,6 +68,7 @@ export function TopHud() {
   const openStorageModal = useGameStore((s) => s.openStorageModal);
   const upgradeRecyclerTech = useGameStore((s) => s.upgradeRecyclerTech);
   const unlockPetg = useGameStore((s) => s.unlockPetg);
+  const replayTutorial = useGameStore((s) => s.replayTutorial);
   const resetGame = useGameStore((s) => s.resetGame);
 
   const [isPulsing, setIsPulsing] = useState(false);
@@ -147,9 +156,9 @@ export function TopHud() {
 
   return (
     <>
-      <header className="hud-top pointer-events-none absolute top-0 inset-x-0 z-20 safe-top flex items-center justify-between gap-1.5 flex-wrap">
+      <header className="hud-top pointer-events-none absolute top-0 inset-x-0 z-20 safe-top flex items-center justify-between gap-1 sm:gap-1.5 flex-wrap">
         {/* Ultra-clean Resource Pills */}
-        <div className="pointer-events-auto flex items-center gap-1.5 flex-wrap">
+        <div className="pointer-events-auto flex items-center gap-1 sm:gap-1.5 flex-wrap">
           {/* Player Level & XP Pill */}
           <div
             className="hud-pill flex flex-col justify-center bg-slate-900/90 backdrop-blur-md border border-indigo-400/50 rounded-full px-2.5 py-0.5 shadow-lg whitespace-nowrap min-w-[54px]"
@@ -285,8 +294,18 @@ export function TopHud() {
           )}
       </div>
 
-      {/* Right Controls: Mute + Fullscreen + Reset */}
+      {/* Right Controls: Help + Mute + Fullscreen + Reset */}
       <div className="pointer-events-auto flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => replayTutorial()}
+          className="hud-pill shrink-0 flex items-center justify-center text-slate-300 hover:text-cyan-300 active:scale-95 bg-slate-900/75 border border-slate-700/70 rounded-full p-1.5 transition"
+          title="Replay tutorial & re-enable tips"
+          aria-label="Replay tutorial"
+        >
+          <HelpIcon className="w-3.5 h-3.5" />
+        </button>
+
         <button
           type="button"
           onClick={() => soundEngine.toggleMute()}

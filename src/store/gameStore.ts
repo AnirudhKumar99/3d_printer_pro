@@ -1,6 +1,14 @@
 import { create } from 'zustand';
 import { soundEngine } from '../audio/soundEngine';
 import {
+  CORE_TUTORIAL_STEPS,
+  TUTORIAL_COMPLETION_BONUS_XP,
+  getCoreTutorialStepIndex,
+  isContextualTipId,
+  type ContextualTipId,
+  type CoreTutorialStepId,
+} from '../config/tutorialConfig';
+import {
   CONTRACT_SKIP_COOLDOWN_MS,
   CONTRACT_SLOT_COUNT,
   CONTRACT_TEMPLATES,
@@ -135,6 +143,11 @@ export interface PersistedGameState {
   activeContracts: ContractSlot[];
   grid: GridCell[][];
   nextMachineNum: number;
+  tutorialStepIndex: number;
+  tutorialCompleted: boolean;
+  tutorialDismissed: boolean;
+  tutorialRewardClaimed: boolean;
+  seenTips: ContextualTipId[];
   savedAt: number;
 }
 
@@ -192,6 +205,12 @@ export interface GameActions {
   unlockTile: (row: number, col: number) => TileUnlockResult;
   addXp: (amount: number) => void;
   dismissLevelUp: () => void;
+  advanceTutorialStep: (expectedStepId: CoreTutorialStepId) => void;
+  skipTutorial: () => void;
+  setTutorialDismissed: (dismissed: boolean) => void;
+  triggerContextualTip: (tipId: ContextualTipId) => void;
+  dismissActiveTip: () => void;
+  replayTutorial: () => void;
   upgradeMachine: (row: number, col: number) => boolean;
   sellFilament: (material?: FilamentMaterial, amount?: number) => boolean;
   /** Quick-sell 1 finished print for lower Coins than Customer Orders */
@@ -251,6 +270,12 @@ export interface GameState {
   frontierConfirmTile: { row: number; col: number; screenX: number; screenY: number } | null;
   inspectorTab: InspectorTab;
   storagePulseAt: number;
+  tutorialStepIndex: number;
+  tutorialCompleted: boolean;
+  tutorialDismissed: boolean;
+  tutorialRewardClaimed: boolean;
+  seenTips: ContextualTipId[];
+  activeTipId: ContextualTipId | null;
   pendingFeedback: FloatingFeedback[];
   lastSavedAt: number;
 }
@@ -364,6 +389,12 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
     frontierConfirmTile: null,
     inspectorTab: 'orders',
     storagePulseAt: 0,
+    tutorialStepIndex: 0,
+    tutorialCompleted: false,
+    tutorialDismissed: false,
+    tutorialRewardClaimed: false,
+    seenTips: [],
+    activeTipId: null,
     lastSavedAt: Date.now(),
   };
 }
@@ -688,34 +719,74 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       unlockedTiles = set.size > 0 ? Array.from(set) : [...STARTING_STATE.unlockedTiles];
     }
 
+    const level =
+      typeof parsed.level === 'number' && Number.isFinite(parsed.level)
+        ? Math.max(1, Math.floor(parsed.level))
+        : 1;
+    const totalExtrusions =
+      typeof parsed.totalExtrusions === 'number' && Number.isFinite(parsed.totalExtrusions)
+        ? Math.max(0, Math.floor(parsed.totalExtrusions))
+        : 0;
+    const totalPrints =
+      typeof parsed.totalPrints === 'number' && Number.isFinite(parsed.totalPrints)
+        ? Math.max(0, Math.floor(parsed.totalPrints))
+        : 0;
+    const coins = Math.max(0, Math.floor(parsed.coins));
+    const gems = Math.max(0, Math.floor(parsed.gems));
+
+    // Safe v6 migration: returning players with existing progress skip the Day-1 tutorial
+    let tutorialStepIndex = 0;
+    let tutorialCompleted = false;
+    let tutorialDismissed = false;
+    let tutorialRewardClaimed = false;
+    let seenTips: ContextualTipId[] = [];
+    if (detectedSaveVersion < 6) {
+      const hasProgress =
+        level > 1 ||
+        unlockedTiles.length > STARTING_STATE.unlockedTiles.length ||
+        totalExtrusions > 0 ||
+        totalPrints > 0 ||
+        coins !== STARTING_STATE.coins ||
+        gems > 0;
+      if (hasProgress) {
+        tutorialStepIndex = CORE_TUTORIAL_STEPS.length;
+        tutorialCompleted = true;
+        tutorialDismissed = true;
+        tutorialRewardClaimed = true;
+      }
+    } else {
+      const raw = parsed as Partial<PersistedGameState>;
+      tutorialStepIndex =
+        typeof raw.tutorialStepIndex === 'number' && Number.isFinite(raw.tutorialStepIndex)
+          ? Math.max(0, Math.min(CORE_TUTORIAL_STEPS.length, Math.floor(raw.tutorialStepIndex)))
+          : 0;
+      tutorialCompleted = Boolean(raw.tutorialCompleted);
+      tutorialDismissed = Boolean(raw.tutorialDismissed);
+      tutorialRewardClaimed = Boolean(raw.tutorialRewardClaimed) || tutorialCompleted;
+      if (Array.isArray(raw.seenTips)) {
+        seenTips = raw.seenTips.filter(isContextualTipId);
+      }
+    }
+
     return {
       saveVersion: SAVE_VERSION,
       facilityTier,
       unlockedTiles,
-      level:
-        typeof parsed.level === 'number' && Number.isFinite(parsed.level)
-          ? Math.max(1, Math.floor(parsed.level))
-          : 1,
+      level,
       xp:
         typeof parsed.xp === 'number' && Number.isFinite(parsed.xp)
           ? Math.max(0, Math.floor(parsed.xp))
           : 0,
       recentLevelUp: null,
-      coins: Math.max(0, Math.floor(parsed.coins)),
-      gems: Math.max(0, Math.floor(parsed.gems)),
+      coins,
+      gems,
       filament: migratedFilament,
       storageTier,
       maxStorage,
       recyclerTechLevel: clampRecyclerTechLevel(parsed.recyclerTechLevel),
       petgUnlocked,
-      totalExtrusions:
-        typeof parsed.totalExtrusions === 'number' && Number.isFinite(parsed.totalExtrusions)
-          ? Math.max(0, Math.floor(parsed.totalExtrusions))
-          : 0,
-      totalPrints:
-        typeof parsed.totalPrints === 'number' && Number.isFinite(parsed.totalPrints)
-          ? Math.max(0, Math.floor(parsed.totalPrints))
-          : 0,
+      totalExtrusions,
+      totalPrints,
       finishedInventory: migratedInventory,
       activeContracts: migrateContracts(parsed.activeContracts, petgUnlocked),
       grid: migratedGrid,
@@ -730,6 +801,12 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       frontierConfirmTile: null,
       inspectorTab: 'orders',
       storagePulseAt: 0,
+      tutorialStepIndex,
+      tutorialCompleted,
+      tutorialDismissed,
+      tutorialRewardClaimed,
+      seenTips,
+      activeTipId: null,
       lastSavedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
     };
   } catch {
@@ -760,6 +837,11 @@ function writePersistedState(state: GameState): number {
       activeContracts: state.activeContracts,
       grid: state.grid,
       nextMachineNum: state.nextMachineNum,
+      tutorialStepIndex: state.tutorialStepIndex,
+      tutorialCompleted: state.tutorialCompleted,
+      tutorialDismissed: state.tutorialDismissed,
+      tutorialRewardClaimed: state.tutorialRewardClaimed,
+      seenTips: state.seenTips,
       savedAt,
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -901,6 +983,9 @@ export const useGameStore = create<GameStore>((set, get) => {
           const maxPower = getMaxPowerForLevel(state.level);
           if (state.coins < cfg.costCoins || usedPower + cfg.powerDraw > maxPower) {
             soundEngine.play('errorBuzz');
+            if (usedPower + cfg.powerDraw > maxPower) {
+              window.setTimeout(() => get().triggerContextualTip('power_cap'), 0);
+            }
             return { buildMode: null };
           }
         }
@@ -985,6 +1070,9 @@ export const useGameStore = create<GameStore>((set, get) => {
         movingMachineCoords: null,
         frontierConfirmTile: null,
       });
+      if (cell.type === 'printer' && !cell.job) {
+        get().advanceTutorialStep('select_printer');
+      }
     },
 
     setInspectorTab: (tab) => {
@@ -992,7 +1080,17 @@ export const useGameStore = create<GameStore>((set, get) => {
     },
 
     closeInspector: () => {
-      set({ selectedMachineCoords: null });
+      const state = get();
+      const currentStep = CORE_TUTORIAL_STEPS[state.tutorialStepIndex];
+      const dropBack =
+        !state.tutorialCompleted && !state.tutorialDismissed && currentStep?.id === 'pick_recipe';
+      const nextStepIdx = dropBack
+        ? getCoreTutorialStepIndex('select_printer')
+        : state.tutorialStepIndex;
+      set({
+        selectedMachineCoords: null,
+        tutorialStepIndex: nextStepIdx,
+      });
     },
 
     startMoveMode: (row, col) => {
@@ -1065,10 +1163,19 @@ export const useGameStore = create<GameStore>((set, get) => {
         nextInventory[req.orderId] = Math.max(0, nextInventory[req.orderId] - req.qty);
       }
 
-      const xpRes = applyXpGain(state.level, state.xp, getContractXpReward(contract.items));
+      const isFinishingTutorial =
+        !state.tutorialCompleted &&
+        !state.tutorialDismissed &&
+        !state.tutorialRewardClaimed &&
+        CORE_TUTORIAL_STEPS[state.tutorialStepIndex]?.id === 'deliver_order';
+      const xpGain =
+        getContractXpReward(contract.items) +
+        (isFinishingTutorial ? TUTORIAL_COMPLETION_BONUS_XP : 0);
+      const xpRes = applyXpGain(state.level, state.xp, xpGain);
       const nextCoins = state.coins + contract.rewardCoins + xpRes.bonusCoins;
       const nextGems = state.gems + contract.rewardGems + xpRes.bonusGems;
       const nextRecentLevelUp = xpRes.levelUp ?? state.recentLevelUp;
+      const nextRewardClaimed = state.tutorialRewardClaimed || isFinishingTutorial;
       const exclude = getOtherActiveTemplateIds(state.activeContracts, slotIndex);
       exclude.add(contract.templateId);
       const nextContracts = state.activeContracts.map((s, idx) =>
@@ -1089,6 +1196,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         gems: nextGems,
         finishedInventory: nextInventory,
         activeContracts: nextContracts,
+        tutorialRewardClaimed: nextRewardClaimed,
       };
       const savedAt = writePersistedState(updated);
       set({
@@ -1099,9 +1207,14 @@ export const useGameStore = create<GameStore>((set, get) => {
         gems: nextGems,
         finishedInventory: nextInventory,
         activeContracts: nextContracts,
+        tutorialRewardClaimed: nextRewardClaimed,
         lastSavedAt: savedAt,
       });
       soundEngine.play('orderDeliver');
+      get().advanceTutorialStep('deliver_order');
+      if (get().tutorialCompleted && get().unlockedTiles.length <= STARTING_STATE.unlockedTiles.length) {
+        get().triggerContextualTip('frontier_tile');
+      }
       return true;
     },
 
@@ -1253,6 +1366,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         selectedMachineCoords: null,
         buildCatalogOpen: false,
       });
+      get().triggerContextualTip('frontier_tile');
     },
 
     closeFrontierConfirm: () => {
@@ -1403,6 +1517,124 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
     },
 
+    advanceTutorialStep: (expectedStepId) => {
+      const state = get();
+      if (state.tutorialCompleted || state.tutorialDismissed) return;
+      const expectedIdx = getCoreTutorialStepIndex(expectedStepId);
+      if (expectedIdx < 0) return;
+      // Only advance when on this step (or gracefully skip forward if player jumped ahead)
+      if (expectedIdx < state.tutorialStepIndex) return;
+
+      const nextIndex = expectedIdx + 1;
+      const completed = nextIndex >= CORE_TUTORIAL_STEPS.length;
+      const updated: GameState = {
+        ...state,
+        tutorialStepIndex: nextIndex,
+        tutorialCompleted: completed,
+        activeTipId: null,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        tutorialStepIndex: nextIndex,
+        tutorialCompleted: completed,
+        activeTipId: null,
+        lastSavedAt: savedAt,
+      });
+      soundEngine.play('tutorialStep');
+    },
+
+    skipTutorial: () => {
+      const state = get();
+      const updated: GameState = {
+        ...state,
+        tutorialCompleted: true,
+        tutorialStepIndex: CORE_TUTORIAL_STEPS.length,
+        activeTipId: null,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        tutorialCompleted: true,
+        tutorialStepIndex: CORE_TUTORIAL_STEPS.length,
+        activeTipId: null,
+        lastSavedAt: savedAt,
+      });
+      soundEngine.play('uiClick');
+    },
+
+    setTutorialDismissed: (dismissed) => {
+      const state = get();
+      const next = Boolean(dismissed);
+      const updated: GameState = {
+        ...state,
+        tutorialDismissed: next,
+        activeTipId: next ? null : state.activeTipId,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        tutorialDismissed: next,
+        activeTipId: next ? null : state.activeTipId,
+        lastSavedAt: savedAt,
+      });
+      soundEngine.play('uiClick');
+    },
+
+    triggerContextualTip: (tipId) => {
+      const state = get();
+      if (state.tutorialDismissed) return;
+      if (!state.tutorialCompleted) return;
+      if (state.activeTipId !== null) return;
+      if (state.seenTips.includes(tipId)) return;
+
+      const nextSeen = [...state.seenTips, tipId];
+      const updated: GameState = {
+        ...state,
+        seenTips: nextSeen,
+        activeTipId: tipId,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        seenTips: nextSeen,
+        activeTipId: tipId,
+        lastSavedAt: savedAt,
+      });
+    },
+
+    dismissActiveTip: () => {
+      if (get().activeTipId === null) return;
+      set({ activeTipId: null });
+      soundEngine.play('uiClick');
+    },
+
+    replayTutorial: () => {
+      const state = get();
+      const updated: GameState = {
+        ...state,
+        tutorialStepIndex: 0,
+        tutorialCompleted: false,
+        tutorialDismissed: false,
+        seenTips: [],
+        activeTipId: null,
+        buildCatalogOpen: false,
+        storageModalOpen: false,
+        selectedMachineCoords: null,
+        frontierConfirmTile: null,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        tutorialStepIndex: 0,
+        tutorialCompleted: false,
+        tutorialDismissed: false,
+        seenTips: [],
+        activeTipId: null,
+        buildCatalogOpen: false,
+        storageModalOpen: false,
+        selectedMachineCoords: null,
+        frontierConfirmTile: null,
+        lastSavedAt: savedAt,
+      });
+      soundEngine.play('uiClick');
+    },
+
     upgradeMachine: (row, col) => {
       const state = get();
       if (!isValidCoord(row, col)) return false;
@@ -1519,6 +1751,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         );
         soundEngine.play('errorBuzz');
         set({ buildMode: null, pendingFeedback });
+        get().triggerContextualTip('power_cap');
         return false;
       }
 
@@ -1633,6 +1866,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         lastSavedAt: savedAt,
       });
       soundEngine.play('bagDrop');
+      get().advanceTutorialStep('load_raw');
       return true;
     },
 
@@ -1697,6 +1931,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         lastSavedAt: savedAt,
       });
       soundEngine.play('bagDrop');
+      get().advanceTutorialStep('pick_recipe');
       return true;
     },
 
@@ -1768,6 +2003,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       });
       if (anyFailed) {
         soundEngine.play('machineFail');
+        get().triggerContextualTip('first_failure');
       }
       return true;
     },
@@ -1830,6 +2066,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           const pendingFeedback = queueFeedback(state.pendingFeedback, row, col, msg, '#f87171');
           soundEngine.play('errorBuzz');
           set({ pendingFeedback, storagePulseAt: Date.now() });
+          get().triggerContextualTip('barn_full');
           return {
             status: 'storage_full',
             collected: false,
@@ -1856,6 +2093,7 @@ export const useGameStore = create<GameStore>((set, get) => {
           const pendingFeedback = queueFeedback(state.pendingFeedback, row, col, msg, '#f87171');
           soundEngine.play('errorBuzz');
           set({ pendingFeedback, storagePulseAt: Date.now() });
+          get().triggerContextualTip('barn_full');
           return {
             status: 'storage_full',
             collected: false,
@@ -1927,6 +2165,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         pendingFeedback,
         lastSavedAt: savedAt,
       });
+      get().advanceTutorialStep(job.kind === 'recycle' ? 'collect_spool' : 'collect_print');
       return { status: 'collected', collected: true, ...feedback };
     },
 

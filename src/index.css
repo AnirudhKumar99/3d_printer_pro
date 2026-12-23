@@ -166,12 +166,18 @@
   }
 
   .hud-top {
-    font-size: 10px;
+    font-size: 9.5px;
+    gap: 0.25rem;
   }
 
   .hud-top .hud-pill {
-    padding: 0.2rem 0.5rem;
-    font-size: 11px;
+    padding: 0.16rem 0.36rem;
+    font-size: 10px;
+  }
+
+  .hud-tutorial-card {
+    padding: 0.35rem 0.6rem;
+    gap: 0.2rem;
   }
 
   .hud-bottom .hud-bar-card {
@@ -209,8 +215,68 @@
   top: 58px;
 }
 
+.hud-tutorial-top {
+  top: 54px;
+}
+
 @media (max-height: 520px) {
   .hud-zoom-controls {
     top: 42px;
   }
+
+  .hud-tutorial-top {
+    top: 38px;
+  }
+}
+
+@keyframes tutorial-ring {
+  0%, 100% {
+    box-shadow: 0 0 0 0 rgba(34, 211, 238, 0.65);
+  }
+  50% {
+    box-shadow: 0 0 0 6px rgba(34, 211, 238, 0);
+  }
+}
+
+.animate-tutorial-ring {
+  animation: tutorial-ring 1.35s ease-in-out infinite;
+}
+
+@keyframes tut-dash-march {
+  from {
+    stroke-dashoffset: 30;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+@keyframes tut-svg-pulse {
+  0%, 100% {
+    opacity: 0.92;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+@keyframes tut-hand-bounce {
+  0%, 100% {
+    margin-top: 0;
+  }
+  50% {
+    margin-top: -8px;
+  }
+}
+
+.animate-tut-dash {
+  animation: tut-dash-march 0.9s linear infinite;
+}
+
+.animate-tut-svg-pulse {
+  animation: tut-svg-pulse 1.25s ease-in-out infinite;
+}
+
+.animate-tut-hand-bounce {
+  animation: tut-hand-bounce 0.95s ease-in-out infinite;
 }

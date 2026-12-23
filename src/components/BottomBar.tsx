@@ -8,6 +8,7 @@ import {
   getRecyclerFailRate,
   type FilamentMaterial,
 } from '../config/gameConfig';
+import { CORE_TUTORIAL_STEPS } from '../config/tutorialConfig';
 import { resolveClientToGrid } from '../game/gridBridge';
 import { useGameStore } from '../store/gameStore';
 import { PetgBagIcon, PlaBagIcon } from './Icons';
@@ -33,6 +34,12 @@ export function BottomBar() {
   const coins = useGameStore((s) => s.coins);
   const buildMode = useGameStore((s) => s.buildMode);
   const buildCatalogOpen = useGameStore((s) => s.buildCatalogOpen);
+  const highlightPlaBag = useGameStore(
+    (s) =>
+      !s.tutorialDismissed &&
+      !s.tutorialCompleted &&
+      CORE_TUTORIAL_STEPS[s.tutorialStepIndex]?.targetHint === 'pla_bag',
+  );
   const movingCoords = useGameStore((s) => s.movingMachineCoords);
   const draggingMaterial = useGameStore((s) => s.draggingMaterial);
   const recyclerTechLevel = useGameStore((s) => s.recyclerTechLevel);
@@ -170,11 +177,14 @@ export function BottomBar() {
             <div className="flex-1 flex items-center gap-2 overflow-x-auto pr-2 border-r border-slate-700/80">
               <button
                 type="button"
+                data-tutorial-target="pla-bag"
                 onPointerDown={(e) => handleBagPointerDown('pla', e)}
                 className={`hud-bar-btn shrink-0 flex items-center gap-2 px-3 py-1.5 rounded-xl border text-left transition select-none touch-none min-h-[50px] cursor-grab active:cursor-grabbing ${
                   draggingMaterial === 'pla'
                     ? 'bg-cyan-500/30 border-cyan-300 ring-2 ring-cyan-400/50 scale-95'
-                    : 'bg-slate-800/95 hover:bg-slate-700/90 border-cyan-500/45'
+                    : highlightPlaBag
+                      ? 'bg-cyan-950/75 border-cyan-300 ring-2 ring-cyan-400/90 animate-tutorial-ring'
+                      : 'bg-slate-800/95 hover:bg-slate-700/90 border-cyan-500/45'
                 }`}
                 title={`Drag across idle Recyclers to load PLA (${formatCycleSeconds(plaCycleMs)} · 1 Spool · Free · ${formatFailPercent(plaFailRate)} fail)`}
               >
