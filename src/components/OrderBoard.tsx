@@ -5,6 +5,7 @@ import {
   STANDARD_PRINT_ORDERS,
 } from '../config/gameConfig';
 import { CORE_TUTORIAL_STEPS } from '../config/tutorialConfig';
+import { getOrderFlavorLine } from '../config/storyConfig';
 import { BlueprintIcon, ItemIcon } from '../assets/itemIcons';
 import {
   canDeliverContract,
@@ -228,6 +229,7 @@ export function OrderBoard() {
             const deliverable = canDeliverContract(contract, finishedInventory, customBlueprints);
             const isStlOnly = contract.orderKind === 'stl_only';
             const isCustomPrint = contract.orderKind === 'custom_print';
+            const flavorLine = getOrderFlavorLine(contract.id);
             const hasPetgItem = contract.items.some((req) =>
               req.blueprintId
                 ? CUSTOM_BLUEPRINT_MAP[req.blueprintId]?.material === 'petg'
@@ -271,6 +273,14 @@ export function OrderBoard() {
                     >
                       {contract.customer}
                     </div>
+                    {flavorLine && (
+                      <div
+                        title={flavorLine}
+                        className="max-w-[124px] overflow-hidden text-ellipsis whitespace-nowrap text-[9px] italic text-slate-400 leading-tight"
+                      >
+                        “{flavorLine}”
+                      </div>
+                    )}
                     <div className="flex items-center flex-wrap gap-1 mt-0.5">
                       {isStlOnly && (
                         <span className="inline-flex items-center gap-0.5 text-[8px] font-extrabold uppercase tracking-wider px-1 py-0.2 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-400/45">

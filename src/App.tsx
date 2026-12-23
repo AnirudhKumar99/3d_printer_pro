@@ -5,10 +5,14 @@ import { PhaserGame } from './game/PhaserGame';
 import { BottomBar } from './components/BottomBar';
 import { BuildCatalogDrawer } from './components/BuildCatalogDrawer';
 import { InspectorDrawer } from './components/InspectorDrawer';
+import { LoadingScreen } from './components/LoadingScreen';
 import { OrderBoard } from './components/OrderBoard';
 import { RotateOverlay } from './components/RotateOverlay';
 import { StorageModal } from './components/StorageModal';
+import { StoryJournalModal } from './components/StoryJournalModal';
+import { StoryboardOverlay } from './components/StoryboardOverlay';
 import { TileUnlockPopover } from './components/TileUnlockPopover';
+import { TitleScreen } from './components/TitleScreen';
 import { TopHud } from './components/TopHud';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import { TutorialPopup } from './components/TutorialPopup';
@@ -16,6 +20,7 @@ import { ZoomControls } from './components/ZoomControls';
 import { useGameStore } from './store/gameStore';
 
 export function App() {
+  const appPhase = useGameStore((s) => s.appPhase);
   const saveGame = useGameStore((s) => s.saveGame);
   const processContractCooldowns = useGameStore((s) => s.processContractCooldowns);
   const resolveCompletedJobs = useGameStore((s) => s.resolveCompletedJobs);
@@ -90,16 +95,24 @@ export function App() {
       {/* Full 100dvw x 100dvh on mobile/short landscape; centered 16:9 frame on desktop */}
       <section className="game-shell relative bg-slate-900 overflow-hidden">
         <PhaserGame />
-        <TopHud />
-        <TutorialOverlay />
-        <TutorialPopup />
-        <ZoomControls />
-        <OrderBoard />
-        <BottomBar />
-        <BuildCatalogDrawer />
-        <InspectorDrawer />
-        <TileUnlockPopover />
-        <StorageModal />
+        {appPhase === 'playing' && (
+          <>
+            <TopHud />
+            <TutorialOverlay />
+            <TutorialPopup />
+            <ZoomControls />
+            <OrderBoard />
+            <BottomBar />
+            <BuildCatalogDrawer />
+            <InspectorDrawer />
+            <TileUnlockPopover />
+            <StorageModal />
+          </>
+        )}
+        <TitleScreen />
+        <StoryboardOverlay />
+        <StoryJournalModal />
+        <LoadingScreen />
       </section>
       <RotateOverlay />
     </main>

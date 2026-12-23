@@ -9,6 +9,11 @@ import {
   type CoreTutorialStepId,
 } from '../config/tutorialConfig';
 import {
+  SEASON_1_BEAT_MAP,
+  isStoryBeatId,
+  type StoryBeatId,
+} from '../config/storyConfig';
+import {
   CONTRACT_SKIP_COOLDOWN_MS,
   CONTRACT_SLOT_COUNT,
   CONTRACT_TEMPLATES,
@@ -129,6 +134,8 @@ export type InspectorTab = 'orders' | 'upgrade';
 
 export type StorageModalTab = 'filaments' | 'prints';
 
+export type AppPhase = 'loading' | 'title' | 'intro_storyboard' | 'playing';
+
 export interface FloatingFeedback {
   id: number;
   row: number;
@@ -164,6 +171,9 @@ export interface PersistedGameState {
   tutorialDismissed: boolean;
   tutorialRewardClaimed: boolean;
   seenTips: ContextualTipId[];
+  introSeen: boolean;
+  seenStoryBeats: StoryBeatId[];
+  expoTrophyEarned: boolean;
   savedAt: number;
 }
 
@@ -227,6 +237,15 @@ export interface GameActions {
   triggerContextualTip: (tipId: ContextualTipId) => void;
   dismissActiveTip: () => void;
   replayTutorial: () => void;
+  finishLoading: () => void;
+  enterFromTitle: () => void;
+  completeIntroStoryboard: () => void;
+  triggerStoryBeat: (id: StoryBeatId) => void;
+  completeStoryBeat: (id: StoryBeatId) => void;
+  openStoryJournal: () => void;
+  closeStoryJournal: () => void;
+  openStoryReplay: (id: 'intro' | StoryBeatId) => void;
+  closeStoryReplay: () => void;
   upgradeMachine: (row: number, col: number) => boolean;
   sellFilament: (material?: FilamentMaterial, amount?: number) => boolean;
   /** Quick-sell 1 finished print for lower Coins than Customer Orders */
@@ -294,8 +313,40 @@ export interface GameState {
   tutorialRewardClaimed: boolean;
   seenTips: ContextualTipId[];
   activeTipId: ContextualTipId | null;
+  appPhase: AppPhase;
+  introSeen: boolean;
+  seenStoryBeats: StoryBeatId[];
+  expoTrophyEarned: boolean;
+  activeStoryId: StoryBeatId | null;
+  storyQueue: StoryBeatId[];
+  storyReplayId: 'intro' | StoryBeatId | null;
+  storyJournalOpen: boolean;
   pendingFeedback: FloatingFeedback[];
   lastSavedAt: number;
+}
+
+const LEVEL_STORY_BEAT_MAP: Record<number, StoryBeatId> = {
+  2: 'level_2',
+  3: 'level_3',
+  4: 'level_4',
+  5: 'level_5',
+  7: 'level_7',
+  9: 'level_9',
+  10: 'level_10_finale',
+};
+
+function triggerStoryBeatsForLevelGain(
+  prevLevel: number,
+  nextLevel: number,
+  triggerStoryBeat: (id: StoryBeatId) => void,
+): void {
+  if (nextLevel <= prevLevel) return;
+  for (let lvl = prevLevel + 1; lvl <= nextLevel; lvl++) {
+    const beatId = LEVEL_STORY_BEAT_MAP[lvl];
+    if (beatId) {
+      triggerStoryBeat(beatId);
+    }
+  }
 }
 
 export type GameStore = GameState & GameActions;
@@ -446,6 +497,14 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
     tutorialRewardClaimed: false,
     seenTips: [],
     activeTipId: null,
+    appPhase: 'loading',
+    introSeen: false,
+    seenStoryBeats: [],
+    expoTrophyEarned: false,
+    activeStoryId: null,
+    storyQueue: [],
+    storyReplayId: null,
+    storyJournalOpen: false,
     lastSavedAt: Date.now(),
   };
 }
@@ -872,6 +931,28 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       }
     }
 
+    let introSeen = false;
+    let seenStoryBeats: StoryBeatId[] = [];
+    let expoTrophyEarned = false;
+    if (detectedSaveVersion < 8) {
+      const hasProgress =
+        tutorialCompleted ||
+        level > 1 ||
+        unlockedTiles.length > STARTING_STATE.unlockedTiles.length ||
+        totalExtrusions > 0 ||
+        totalPrints > 0 ||
+        coins !== STARTING_STATE.coins ||
+        gems > 0;
+      introSeen = hasProgress;
+    } else {
+      const raw = parsed as Partial<PersistedGameState>;
+      introSeen = Boolean(raw.introSeen);
+      if (Array.isArray(raw.seenStoryBeats)) {
+        seenStoryBeats = raw.seenStoryBeats.filter(isStoryBeatId);
+      }
+      expoTrophyEarned = Boolean(raw.expoTrophyEarned);
+    }
+
     return {
       saveVersion: SAVE_VERSION,
       facilityTier,
@@ -918,6 +999,14 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       tutorialRewardClaimed,
       seenTips,
       activeTipId: null,
+      appPhase: 'loading',
+      introSeen,
+      seenStoryBeats,
+      expoTrophyEarned,
+      activeStoryId: null,
+      storyQueue: [],
+      storyReplayId: null,
+      storyJournalOpen: false,
       lastSavedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
     };
   } catch {
@@ -954,6 +1043,9 @@ function writePersistedState(state: GameState): number {
       tutorialDismissed: state.tutorialDismissed,
       tutorialRewardClaimed: state.tutorialRewardClaimed,
       seenTips: state.seenTips,
+      introSeen: state.introSeen,
+      seenStoryBeats: state.seenStoryBeats,
+      expoTrophyEarned: state.expoTrophyEarned,
       savedAt,
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
@@ -1349,6 +1441,10 @@ export const useGameStore = create<GameStore>((set, get) => {
       });
       soundEngine.play('orderDeliver');
       get().advanceTutorialStep('deliver_order');
+      if (contract.orderKind === 'stl_only' || contract.orderKind === 'custom_print') {
+        get().triggerStoryBeat('first_custom_stl');
+      }
+      triggerStoryBeatsForLevelGain(state.level, xpRes.nextLevel, get().triggerStoryBeat);
       if (xpRes.nextLevel >= 5 && state.level < 5) {
         get().triggerContextualTip('cad_unlocked');
       } else if (
@@ -1625,6 +1721,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       if (reward.kind !== 'none') {
         soundEngine.play('lootFound');
       }
+      triggerStoryBeatsForLevelGain(state.level, xpRes.nextLevel, get().triggerStoryBeat);
       if (xpRes.nextLevel >= 5 && state.level < 5) {
         get().triggerContextualTip('cad_unlocked');
       }
@@ -1655,6 +1752,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         gems: nextGems,
         lastSavedAt: savedAt,
       });
+      triggerStoryBeatsForLevelGain(state.level, xpRes.nextLevel, get().triggerStoryBeat);
       if (xpRes.nextLevel >= 5 && state.level < 5) {
         get().triggerContextualTip('cad_unlocked');
       }
@@ -1690,6 +1788,13 @@ export const useGameStore = create<GameStore>((set, get) => {
         lastSavedAt: savedAt,
       });
       soundEngine.play('tutorialStep');
+      if (completed) {
+        const cur = get();
+        if (cur.appPhase === 'playing' && cur.activeStoryId === null && cur.storyQueue.length > 0) {
+          const [nextId, ...rest] = cur.storyQueue;
+          set({ activeStoryId: nextId, storyQueue: rest });
+        }
+      }
     },
 
     skipTutorial: () => {
@@ -1708,6 +1813,11 @@ export const useGameStore = create<GameStore>((set, get) => {
         lastSavedAt: savedAt,
       });
       soundEngine.play('uiClick');
+      const cur = get();
+      if (cur.appPhase === 'playing' && cur.activeStoryId === null && cur.storyQueue.length > 0) {
+        const [nextId, ...rest] = cur.storyQueue;
+        set({ activeStoryId: nextId, storyQueue: rest });
+      }
     },
 
     setTutorialDismissed: (dismissed) => {
@@ -1725,12 +1835,21 @@ export const useGameStore = create<GameStore>((set, get) => {
         lastSavedAt: savedAt,
       });
       soundEngine.play('uiClick');
+      if (next) {
+        const cur = get();
+        if (cur.appPhase === 'playing' && cur.activeStoryId === null && cur.storyQueue.length > 0) {
+          const [nextId, ...rest] = cur.storyQueue;
+          set({ activeStoryId: nextId, storyQueue: rest });
+        }
+      }
     },
 
     triggerContextualTip: (tipId) => {
       const state = get();
+      if (state.appPhase !== 'playing') return;
       if (state.tutorialDismissed) return;
       if (!state.tutorialCompleted) return;
+      if (state.activeStoryId !== null || state.storyQueue.length > 0) return;
       if (state.activeTipId !== null) return;
       if (state.seenTips.includes(tipId)) return;
 
@@ -1746,6 +1865,141 @@ export const useGameStore = create<GameStore>((set, get) => {
         activeTipId: tipId,
         lastSavedAt: savedAt,
       });
+    },
+
+    finishLoading: () => {
+      if (get().appPhase === 'loading') {
+        set({ appPhase: 'title' });
+      }
+    },
+
+    enterFromTitle: () => {
+      const state = get();
+      soundEngine.unlock();
+      if (!state.introSeen) {
+        soundEngine.play('panelFlip');
+        set({ appPhase: 'intro_storyboard' });
+        return;
+      }
+      soundEngine.play('uiClick');
+      const shouldPromote =
+        (state.tutorialCompleted || state.tutorialDismissed) &&
+        state.activeStoryId === null &&
+        state.storyQueue.length > 0;
+      if (shouldPromote) {
+        const [nextId, ...rest] = state.storyQueue;
+        set({ appPhase: 'playing', activeStoryId: nextId, storyQueue: rest });
+      } else {
+        set({ appPhase: 'playing' });
+      }
+    },
+
+    completeIntroStoryboard: () => {
+      const state = get();
+      const updated: GameState = {
+        ...state,
+        introSeen: true,
+        appPhase: 'playing',
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        introSeen: true,
+        appPhase: 'playing',
+        lastSavedAt: savedAt,
+      });
+      soundEngine.play('uiClick');
+    },
+
+    triggerStoryBeat: (id) => {
+      const state = get();
+      if (state.seenStoryBeats.includes(id)) return;
+      if (state.activeStoryId === id || state.storyQueue.includes(id)) return;
+
+      const canShowNow =
+        state.appPhase === 'playing' &&
+        (state.tutorialCompleted || state.tutorialDismissed) &&
+        state.activeStoryId === null &&
+        state.storyReplayId === null;
+
+      if (canShowNow) {
+        set({ activeStoryId: id, activeTipId: null });
+      } else {
+        set({ storyQueue: [...state.storyQueue, id] });
+      }
+    },
+
+    completeStoryBeat: (id) => {
+      const state = get();
+      const beat = SEASON_1_BEAT_MAP[id];
+      const alreadySeen = state.seenStoryBeats.includes(id);
+      const nextSeen = alreadySeen ? state.seenStoryBeats : [...state.seenStoryBeats, id];
+
+      let nextCoins = state.coins;
+      let nextGems = state.gems;
+      let nextTrophy = state.expoTrophyEarned;
+
+      if (!alreadySeen && beat) {
+        if (beat.grantsExpoTrophy && !state.expoTrophyEarned) {
+          nextCoins += beat.rewardCoins ?? 0;
+          nextGems += beat.rewardGems ?? 0;
+          nextTrophy = true;
+          soundEngine.play('storyFinale');
+        } else if (!beat.grantsExpoTrophy && ((beat.rewardCoins ?? 0) > 0 || (beat.rewardGems ?? 0) > 0)) {
+          nextCoins += beat.rewardCoins ?? 0;
+          nextGems += beat.rewardGems ?? 0;
+        }
+      }
+
+      const [nextQueued, ...restQueue] = state.storyQueue;
+      const canShowNext =
+        state.appPhase === 'playing' &&
+        (state.tutorialCompleted || state.tutorialDismissed) &&
+        state.storyReplayId === null &&
+        Boolean(nextQueued);
+
+      const updated: GameState = {
+        ...state,
+        coins: nextCoins,
+        gems: nextGems,
+        seenStoryBeats: nextSeen,
+        expoTrophyEarned: nextTrophy,
+      };
+      const savedAt = writePersistedState(updated);
+      set({
+        coins: nextCoins,
+        gems: nextGems,
+        seenStoryBeats: nextSeen,
+        expoTrophyEarned: nextTrophy,
+        activeStoryId: canShowNext ? nextQueued : null,
+        storyQueue: canShowNext ? restQueue : state.storyQueue,
+        lastSavedAt: savedAt,
+      });
+    },
+
+    openStoryJournal: () => {
+      set({
+        storyJournalOpen: true,
+        buildCatalogOpen: false,
+        storageModalOpen: false,
+        frontierConfirmTile: null,
+      });
+      soundEngine.play('uiClick');
+    },
+
+    closeStoryJournal: () => {
+      set({ storyJournalOpen: false });
+    },
+
+    openStoryReplay: (id) => {
+      set({
+        storyReplayId: id,
+        storyJournalOpen: false,
+      });
+      soundEngine.play('panelFlip');
+    },
+
+    closeStoryReplay: () => {
+      set({ storyReplayId: null });
     },
 
     dismissActiveTip: () => {
@@ -2313,6 +2567,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       });
       if (anyFailed) {
         soundEngine.play('machineFail');
+        get().triggerStoryBeat('first_failure');
         get().triggerContextualTip('first_failure');
       }
       return true;
@@ -2505,6 +2760,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       } else {
         get().advanceTutorialStep(job.kind === 'recycle' ? 'collect_spool' : 'collect_print');
       }
+      triggerStoryBeatsForLevelGain(state.level, xpRes.nextLevel, get().triggerStoryBeat);
       if (xpRes.nextLevel >= 5 && state.level < 5) {
         get().triggerContextualTip('cad_unlocked');
       }
@@ -2623,6 +2879,7 @@ export const useGameStore = create<GameStore>((set, get) => {
       }
       const nextState: GameState = {
         ...fresh,
+        appPhase: 'title',
         pendingFeedback: [],
       };
       const savedAt = writePersistedState(nextState);

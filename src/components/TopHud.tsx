@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  GAME_TITLE,
   MAX_RECYCLER_TECH_LEVEL,
   PETG_UNLOCK_COST_GEMS,
   PETG_UNLOCK_MIN_LEVEL,
@@ -18,6 +19,7 @@ import {
   CoinIcon,
   GemIcon,
   HelpIcon,
+  JournalIcon,
   SoundOffIcon,
   SoundOnIcon,
   StarIcon,
@@ -68,6 +70,8 @@ export function TopHud() {
   const openStorageModal = useGameStore((s) => s.openStorageModal);
   const upgradeRecyclerTech = useGameStore((s) => s.upgradeRecyclerTech);
   const unlockPetg = useGameStore((s) => s.unlockPetg);
+  const openStoryJournal = useGameStore((s) => s.openStoryJournal);
+  const expoTrophyEarned = useGameStore((s) => s.expoTrophyEarned);
   const replayTutorial = useGameStore((s) => s.replayTutorial);
   const resetGame = useGameStore((s) => s.resetGame);
 
@@ -149,7 +153,7 @@ export function TopHud() {
   };
 
   const handleReset = () => {
-    if (window.confirm('Reset PrintFarm progress back to starter garage?')) {
+    if (window.confirm(`Reset ${GAME_TITLE} progress back to starter garage?`)) {
       resetGame();
     }
   };
@@ -294,8 +298,21 @@ export function TopHud() {
           )}
       </div>
 
-      {/* Right Controls: Help + Mute + Fullscreen + Reset */}
+      {/* Right Controls: Story Journal + Help + Mute + Fullscreen + Reset */}
       <div className="pointer-events-auto flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => openStoryJournal()}
+          className="hud-pill relative shrink-0 flex items-center justify-center text-slate-300 hover:text-amber-300 active:scale-95 bg-slate-900/75 border border-slate-700/70 rounded-full p-1.5 transition"
+          title="Season 1 Story Journal"
+          aria-label="Open Story Journal"
+        >
+          <JournalIcon className="w-3.5 h-3.5" />
+          {expoTrophyEarned && (
+            <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-amber-400 border border-slate-950" />
+          )}
+        </button>
+
         <button
           type="button"
           onClick={() => replayTutorial()}

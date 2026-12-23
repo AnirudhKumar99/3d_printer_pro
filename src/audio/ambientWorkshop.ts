@@ -89,7 +89,7 @@ export function startAmbientWorkshop(): () => void {
     timerId = window.setTimeout(() => {
       timerId = null;
       if (stopped || document.visibilityState === 'hidden') return;
-      if (!soundEngine.isMuted()) {
+      if (!soundEngine.isMuted() && useGameStore.getState().appPhase === 'playing') {
         const { workingPrinters, workingExtruders, workingCadStations } = getActiveMachineCounts();
         const soundId = pickAmbientSound(workingPrinters, workingExtruders, workingCadStations);
         if (soundId) {
