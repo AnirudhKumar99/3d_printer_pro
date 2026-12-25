@@ -1,29 +1,26 @@
 /**
  * Centralized Season 1 Story Config for Fine Print.
- * All cast metadata, 4-panel comic intro storyboard, milestone beats (Lv. 1-10),
- * and customer order micro-flavor live here so future seasons append cleanly.
+ * Intro panels and Season 1 milestone beats live here while cast metadata
+ * and customer order flavor live in `src/config/customerPersonas.ts`.
  */
 
-export type CharacterId = 'gus' | 'nora' | 'hank' | 'bea' | 'sterling';
+import {
+  CHARACTER_META,
+  type CharacterId,
+  type CustomerPersona,
+  type PortraitMood,
+} from './customerPersonas';
 
-export type DialogueMood = 'neutral' | 'happy' | 'smug' | 'shock';
+export { CHARACTER_META };
+export type { CharacterId };
+export type DialogueMood = PortraitMood;
+export type CharacterMeta = CustomerPersona;
 
 export type IntroSceneVisualKey =
   | 'keys_to_garage'
   | 'the_setup'
   | 'the_rival_flyer'
   | 'fine_print';
-
-export interface CharacterMeta {
-  id: CharacterId;
-  name: string;
-  role: string;
-  accentColor: string;
-  badgeBg: string;
-  borderColor: string;
-  /** Pitch multiplier passed to dialogueBlip SFX */
-  voicePitch: number;
-}
 
 export interface StoryBubble {
   speaker: CharacterId;
@@ -60,54 +57,6 @@ export interface StoryBeatConfig {
   rewardGems?: number;
   grantsExpoTrophy?: boolean;
 }
-
-export const CHARACTER_META: Record<CharacterId, CharacterMeta> = {
-  gus: {
-    id: 'gus',
-    name: 'Uncle Gus',
-    role: 'Retired Tinkerer',
-    accentColor: '#fbbf24',
-    badgeBg: 'bg-amber-950/80 text-amber-200',
-    borderColor: 'border-amber-400/60',
-    voicePitch: 0.86,
-  },
-  nora: {
-    id: 'nora',
-    name: 'Nora',
-    role: 'Robotics Club Captain',
-    accentColor: '#22d3ee',
-    badgeBg: 'bg-cyan-950/80 text-cyan-200',
-    borderColor: 'border-cyan-400/60',
-    voicePitch: 1.22,
-  },
-  hank: {
-    id: 'hank',
-    name: 'Hank',
-    role: 'Block Electrician',
-    accentColor: '#fb923c',
-    badgeBg: 'bg-orange-950/80 text-orange-200',
-    borderColor: 'border-orange-400/60',
-    voicePitch: 0.78,
-  },
-  bea: {
-    id: 'bea',
-    name: 'Nana Bea',
-    role: 'Neighborhood Regular',
-    accentColor: '#34d399',
-    badgeBg: 'bg-emerald-950/80 text-emerald-200',
-    borderColor: 'border-emerald-400/60',
-    voicePitch: 1.08,
-  },
-  sterling: {
-    id: 'sterling',
-    name: 'Sterling',
-    role: 'MegaPrint CEO',
-    accentColor: '#818cf8',
-    badgeBg: 'bg-indigo-950/85 text-indigo-200',
-    borderColor: 'border-indigo-400/65',
-    voicePitch: 1.14,
-  },
-};
 
 export const INTRO_STORYBOARD_PANELS: IntroPanelConfig[] = [
   {
@@ -306,31 +255,6 @@ export const STORY_BEAT_IDS: StoryBeatId[] = SEASON_1_BEATS.map((b) => b.id);
 
 export function isStoryBeatId(value: unknown): value is StoryBeatId {
   return typeof value === 'string' && value in SEASON_1_BEAT_MAP;
-}
-
-/**
- * Compact 4-6 word neighborhood flavor notes shown occasionally on Customer Order cards.
- */
-export const CHARACTER_ORDER_FLAVOR: string[] = [
-  'Before robotics finals!',
-  'Blender lid died again.',
-  'Fuse box bracket #4',
-  'No MegaPrint wait, please!',
-  'Check the tolerances twice.',
-  'Shelves need neat clips.',
-  'Uncle Gus said ask you.',
-  'Needs to survive summer heat.',
-  'Spare part for club demo!',
-];
-
-export function getOrderFlavorLine(contractId: string): string | null {
-  // Deterministic ~60% attach rate based on contractId so cards feel varied and uncluttered
-  let hash = 0;
-  for (let i = 0; i < contractId.length; i++) {
-    hash = (hash * 31 + contractId.charCodeAt(i)) >>> 0;
-  }
-  if (hash % 10 >= 6) return null;
-  return CHARACTER_ORDER_FLAVOR[hash % CHARACTER_ORDER_FLAVOR.length];
 }
 
 export const BOOT_LOADING_LINES: string[] = [

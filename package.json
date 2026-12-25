@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "sprites": "python3 scripts/generate_sprites.py"
+    "sprites": "python3 scripts/generate_sprites.py",
+    "sprites:sheet": "node scripts/build-character-sheet.mjs"
   },
   "dependencies": {
     "phaser": "^4.3.0",

@@ -5,7 +5,7 @@ import {
   STANDARD_PRINT_ORDERS,
 } from '../config/gameConfig';
 import { CORE_TUTORIAL_STEPS } from '../config/tutorialConfig';
-import { getOrderFlavorLine } from '../config/storyConfig';
+import { CUSTOMER_PERSONAS } from '../config/customerPersonas';
 import { BlueprintIcon, ItemIcon } from '../assets/itemIcons';
 import {
   canDeliverContract,
@@ -13,6 +13,7 @@ import {
   useGameStore,
 } from '../store/gameStore';
 import { CloseXIcon, CoinIcon, GemIcon, StlBadgeIcon, TrophyCubeIcon } from './Icons';
+import { StoryPortrait } from './StoryPortrait';
 
 function SendIcon({ className = 'w-4 h-4' }: { className?: string }) {
   return (
@@ -32,10 +33,12 @@ export function OrderBoard() {
   const finishedInventory = useGameStore((s) => s.finishedInventory);
   const customBlueprints = useGameStore((s) => s.customBlueprints);
   const activeContracts = useGameStore((s) => s.activeContracts);
+  const deliveredReactions = useGameStore((s) => s.deliveredReactions);
   const petgUnlocked = useGameStore((s) => s.petgUnlocked);
   const tutorialCompleted = useGameStore((s) => s.tutorialCompleted);
   const tutorialDismissed = useGameStore((s) => s.tutorialDismissed);
   const deliverContract = useGameStore((s) => s.deliverContract);
+  const clearDeliveredReaction = useGameStore((s) => s.clearDeliveredReaction);
   const skipContract = useGameStore((s) => s.skipContract);
   const highlightDeliver = useGameStore(
     (s) =>
@@ -78,6 +81,26 @@ export function OrderBoard() {
     const id = window.setInterval(() => setNow(Date.now()), 250);
     return () => window.clearInterval(id);
   }, [hasCooldown]);
+
+  // Auto-clear transient non-blocking Send reactions after ~1s (shorter for reduced motion)
+  useEffect(() => {
+    const entries = Object.entries(deliveredReactions);
+    if (entries.length === 0) return;
+    const reducedMotion =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const timers = entries.map(([slotKey, reaction]) => {
+      const slotIdx = Number(slotKey);
+      const rawDelay = Math.max(0, reaction.expiresAt - Date.now());
+      const delay = reducedMotion ? Math.min(250, rawDelay) : rawDelay;
+      return window.setTimeout(() => {
+        clearDeliveredReaction(slotIdx);
+      }, delay);
+    });
+    return () => {
+      timers.forEach((id) => window.clearTimeout(id));
+    };
+  }, [deliveredReactions, clearDeliveredReaction]);
 
   const visibleOrders = STANDARD_PRINT_ORDERS.filter((o) => petgUnlocked || o.material === 'pla');
   const activeCount = activeContracts.filter((s) => s.kind === 'active').length;
@@ -229,6 +252,8 @@ export function OrderBoard() {
 
             const contract = slot.contract;
             const deliverable = canDeliverContract(contract, finishedInventory, customBlueprints);
+            const reaction = deliveredReactions[idx];
+            const personaMeta = CUSTOMER_PERSONAS[contract.customerId] ?? CUSTOMER_PERSONAS.gus;
             const isStlOnly = contract.orderKind === 'stl_only';
             const isCustomPrint = contract.orderKind === 'custom_print';
             const isSingleCableClip =
@@ -237,7 +262,7 @@ export function OrderBoard() {
               contract.items[0]?.qty === 1;
             const isTutorialLockedStarter =
               Boolean(contract.isStarterOrder) && !tutorialCompleted && !tutorialDismissed;
-            const flavorLine = contract.flavorText ?? getOrderFlavorLine(contract.id);
+            const flavorLine = contract.flavorText;
             const hasPetgItem = contract.items.some((req) =>
               req.blueprintId
                 ? CUSTOM_BLUEPRINT_MAP[req.blueprintId]?.material === 'petg'
@@ -248,7 +273,7 @@ export function OrderBoard() {
 
             return (
               <div
-                key={contract.id}
+                key={`slot_${idx}`}
                 className={`relative rounded-xl border p-2.5 flex flex-col gap-2 transition select-none ${
                   deliverable
                     ? 'bg-emerald-950/40 border-emerald-500/80 shadow-[0_0_18px_rgba(16,185,129,0.18)]'
@@ -261,6 +286,39 @@ export function OrderBoard() {
                           : 'bg-slate-800/85 border-slate-700/80'
                 }`}
               >
+                {/* Non-blocking Send reaction state after delivering an order */}
+                {reaction && (
+                  <div
+                    className="pointer-events-none absolute inset-0 z-30 rounded-xl bg-slate-900/95 border border-emerald-400/85 backdrop-blur-sm p-2.5 flex items-center gap-2.5 shadow-[0_0_20px_rgba(16,185,129,0.28)] animate-fade-in"
+                    aria-live="polite"
+                    data-order-reaction="true"
+                  >
+                    <StoryPortrait
+                      characterId={reaction.contract.customerId}
+                      mood={reaction.reactionMood}
+                      className="w-11 h-11 rounded-full shrink-0 ring-2 ring-emerald-400/75 shadow-md"
+                    />
+                    <div className="min-w-0 flex-1 flex flex-col justify-center gap-1">
+                      <div className="flex items-center justify-between gap-1.5">
+                        <span className="text-[11px] font-extrabold text-slate-100 truncate">
+                          {reaction.contract.customer}
+                        </span>
+                        <span className="shrink-0 inline-flex items-center gap-1 text-[10px] font-extrabold text-emerald-300 whitespace-nowrap">
+                          <CoinIcon className="w-3 h-3" />+{reaction.contract.rewardCoins}
+                          {reaction.contract.rewardGems > 0 && (
+                            <span className="inline-flex items-center gap-0.5 text-cyan-300 ml-0.5">
+                              <GemIcon className="w-3 h-3" />+{reaction.contract.rewardGems}
+                            </span>
+                          )}
+                        </span>
+                      </div>
+                      <span className="inline-flex items-center self-start px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/60 text-[10px] font-extrabold text-emerald-200 max-w-full truncate">
+                        “{reaction.reactionText}”
+                      </span>
+                    </div>
+                  </div>
+                )}
+
                 {/* Top-Right Cancel Order Button (hidden on starter order while tutorial runs) */}
                 {!isTutorialLockedStarter && (
                   <button
@@ -274,52 +332,57 @@ export function OrderBoard() {
                   </button>
                 )}
 
-                {/* Fixed-Width Customer Name & Rewards */}
-                <div className="flex items-start justify-between gap-1.5 pr-6">
-                  <div className="min-w-0 flex-1">
-                    <div
-                      title={contract.customer}
-                      className="max-w-[116px] overflow-hidden text-ellipsis whitespace-nowrap text-[11px] font-extrabold text-slate-100 leading-tight"
-                    >
-                      {contract.customer}
-                    </div>
-                    {flavorLine && (
+                {/* Circular Persona Portrait + Customer Name, Rewards & Flavor */}
+                <div className="flex flex-col gap-1">
+                  <div className="flex items-center gap-2 pr-6">
+                    <StoryPortrait
+                      characterId={contract.customerId}
+                      mood="neutral"
+                      className={`w-8 h-8 rounded-full shrink-0 ring-1 ${personaMeta.borderColor} drop-shadow-sm`}
+                    />
+                    <div className="min-w-0 flex-1">
                       <div
-                        title={flavorLine}
-                        className="max-w-[124px] overflow-hidden text-ellipsis whitespace-nowrap text-[9px] italic text-slate-400 leading-tight"
+                        title={`${contract.customer} · ${personaMeta.role}`}
+                        className="w-full overflow-hidden text-ellipsis whitespace-nowrap text-[11px] font-extrabold text-slate-100 leading-tight"
                       >
-                        “{flavorLine}”
+                        {contract.customer}
                       </div>
-                    )}
-                    <div className="flex items-center flex-wrap gap-1 mt-0.5">
-                      {isStlOnly && (
-                        <span className="inline-flex items-center gap-0.5 text-[8px] font-extrabold uppercase tracking-wider px-1 py-0.2 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-400/45">
-                          <StlBadgeIcon className="w-2.5 h-2.5 shrink-0" />
-                          <span>.STL · 0 Barn</span>
+                      <div className="flex items-center flex-wrap gap-1.5 mt-0.5 text-[10px] font-extrabold whitespace-nowrap leading-none">
+                        <span className="inline-flex items-center gap-0.5 text-amber-300">
+                          <CoinIcon className="w-3 h-3" />+{contract.rewardCoins}
                         </span>
-                      )}
-                      {isCustomPrint && (
-                        <span className="inline-flex items-center gap-0.5 text-[8px] font-extrabold uppercase tracking-wider px-1 py-0.2 rounded bg-sky-500/20 text-sky-200 border border-sky-400/45">
-                          <span>CAD → Print · 2.5×</span>
-                        </span>
-                      )}
-                      {hasPetgItem && !isStlOnly && (
-                        <span className="inline-block text-[8px] font-extrabold uppercase tracking-wider px-1 py-0.2 rounded bg-purple-500/25 text-purple-300 border border-purple-500/40">
-                          PETG
-                        </span>
-                      )}
+                        {contract.rewardGems > 0 && (
+                          <span className="inline-flex items-center gap-0.5 text-cyan-300">
+                            <GemIcon className="w-3 h-3" />+{contract.rewardGems}
+                          </span>
+                        )}
+                        {isStlOnly && (
+                          <span className="inline-flex items-center gap-0.5 text-[8px] font-extrabold uppercase tracking-wider px-1 py-0.2 rounded bg-cyan-500/20 text-cyan-300 border border-cyan-400/45">
+                            <StlBadgeIcon className="w-2.5 h-2.5 shrink-0" />
+                            <span>.STL · 0 Barn</span>
+                          </span>
+                        )}
+                        {isCustomPrint && (
+                          <span className="inline-flex items-center gap-0.5 text-[8px] font-extrabold uppercase tracking-wider px-1 py-0.2 rounded bg-sky-500/20 text-sky-200 border border-sky-400/45">
+                            <span>CAD → Print · 2.5×</span>
+                          </span>
+                        )}
+                        {hasPetgItem && !isStlOnly && (
+                          <span className="inline-block text-[8px] font-extrabold uppercase tracking-wider px-1 py-0.2 rounded bg-purple-500/25 text-purple-300 border border-purple-500/40">
+                            PETG
+                          </span>
+                        )}
+                      </div>
                     </div>
                   </div>
-                  <div className="shrink-0 flex items-center gap-1.5 text-[10px] font-extrabold whitespace-nowrap pt-0.5">
-                    <span className="inline-flex items-center gap-0.5 text-amber-300">
-                      <CoinIcon className="w-3 h-3" />+{contract.rewardCoins}
-                    </span>
-                    {contract.rewardGems > 0 && (
-                      <span className="inline-flex items-center gap-0.5 text-cyan-300">
-                        <GemIcon className="w-3 h-3" />+{contract.rewardGems}
-                      </span>
-                    )}
-                  </div>
+                  {flavorLine && (
+                    <div
+                      title={flavorLine}
+                      className="w-full overflow-hidden text-ellipsis whitespace-nowrap text-[9.5px] italic text-slate-400 leading-tight"
+                    >
+                      “{flavorLine}”
+                    </div>
+                  )}
                 </div>
 
                 {/* Required Items (3-col icon tiles) + Dedicated Send Button */}

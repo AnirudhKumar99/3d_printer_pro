@@ -14,6 +14,19 @@ import {
   type StoryBeatId,
 } from '../config/storyConfig';
 import {
+  CUSTOMER_PERSONAS,
+  CUSTOMER_PERSONA_LIST,
+  getOrderFlavorTags,
+  isCharacterId,
+  isPersonaEligible,
+  matchLegacyCustomerId,
+  pickPersonaDeliveryReaction,
+  pickPersonaFlavorLine,
+  type CharacterId,
+  type CustomerPersona,
+  type PortraitMood,
+} from '../config/customerPersonas';
+import {
   CONTRACT_SKIP_COOLDOWN_MS,
   CONTRACT_SLOT_COUNT,
   CONTRACT_TEMPLATES,
@@ -114,14 +127,22 @@ export interface MachineEntity {
 export interface CustomerContract {
   id: string;
   templateId: string;
+  customerId: CharacterId;
   customer: string;
   items: ContractRequirement[];
   rewardCoins: number;
   rewardGems: number;
   orderKind?: ContractOrderKind;
   isStarterOrder?: boolean;
-  flavorText?: string;
+  flavorText: string;
   createdAt: number;
+}
+
+export interface DeliveredOrderReaction {
+  contract: CustomerContract;
+  reactionText: string;
+  reactionMood: Exclude<PortraitMood, 'neutral'>;
+  expiresAt: number;
 }
 
 export type ContractSlot =
@@ -221,6 +242,7 @@ export interface GameActions {
   cancelMoveMode: () => void;
   moveMachine: (toRow: number, toCol: number) => boolean;
   deliverContract: (slotIndex: number) => boolean;
+  clearDeliveredReaction: (slotIndex: number) => void;
   skipContract: (slotIndex: number) => boolean;
   processContractCooldowns: (now?: number) => boolean;
   upgradeStorage: () => boolean;
@@ -323,6 +345,7 @@ export interface GameState {
   storyQueue: StoryBeatId[];
   storyReplayId: 'intro' | StoryBeatId | null;
   storyJournalOpen: boolean;
+  deliveredReactions: Record<number, DeliveredOrderReaction>;
   pendingFeedback: FloatingFeedback[];
   lastSavedAt: number;
 }
@@ -375,10 +398,72 @@ function countMachinesOfType(grid: GridCell[][], type: MachineType): number {
   return count;
 }
 
+function pickWeightedPersona(
+  playerLevel: number,
+  cadPlaced: boolean,
+  activeCustomerIds: Set<CharacterId>,
+): CustomerPersona {
+  const eligible = CUSTOMER_PERSONA_LIST.filter((p) =>
+    isPersonaEligible(p, playerLevel, cadPlaced),
+  );
+  const candidates = eligible.length > 0 ? eligible : [CUSTOMER_PERSONAS.bea];
+  const weights = candidates.map((p) => {
+    const onRailFactor = activeCustomerIds.has(p.id) ? 0.25 : 1.0;
+    return Math.max(0.05, p.spawnWeight * onRailFactor);
+  });
+  const total = weights.reduce((sum, w) => sum + w, 0);
+  let roll = Math.random() * total;
+  for (let i = 0; i < candidates.length; i++) {
+    roll -= weights[i];
+    if (roll <= 0) return candidates[i];
+  }
+  return candidates[candidates.length - 1];
+}
+
+function scoreTemplateForPersona(
+  tpl: (typeof CONTRACT_TEMPLATES)[number],
+  persona: CustomerPersona,
+): number {
+  const kind = tpl.orderKind ?? 'standard';
+  const affinity = persona.orderAffinity;
+  let score = 0.35;
+
+  if (affinity.orderKinds.includes(kind)) {
+    score += 3.0;
+  }
+
+  for (const req of tpl.items) {
+    if (req.orderId && affinity.preferredOrderIds.includes(req.orderId)) {
+      score += 3.0;
+    }
+    if (req.blueprintId && affinity.preferredBlueprintIds?.includes(req.blueprintId)) {
+      score += 3.2;
+    }
+    const mat: FilamentMaterial = req.orderId
+      ? PRINT_ORDER_MAP[req.orderId]?.material ?? 'pla'
+      : req.blueprintId === 'stl_enclosure' || req.blueprintId === 'stl_drone_pod'
+        ? 'petg'
+        : 'pla';
+    if (affinity.preferredMaterials.includes(mat)) {
+      score += 1.4;
+    }
+  }
+
+  const totalQty = tpl.items.reduce((s, r) => s + r.qty, 0);
+  const isBundle = tpl.items.length > 1 || totalQty >= 2;
+  if (affinity.preferBundle !== undefined) {
+    if (affinity.preferBundle === isBundle) score += 2.0;
+  }
+
+  return score;
+}
+
 function pickContractTemplate(
   excludeIds: Set<string>,
   petgUnlocked: boolean,
   cadPlaced = false,
+  playerLevel = 1,
+  activeCustomerIds: Set<CharacterId> = new Set(),
 ): CustomerContract {
   const eligible = CONTRACT_TEMPLATES.filter(
     (t) => (petgUnlocked || !t.requiresPetg) && (cadPlaced || !t.requiresCad),
@@ -386,30 +471,43 @@ function pickContractTemplate(
   const nonDup = eligible.filter((t) => !excludeIds.has(t.id));
   const pool = nonDup.length > 0 ? nonDup : eligible;
 
-  // Slightly favor PETG or CAD contracts once unlocked so new tiers shine
-  let weighted = pool;
-  if (petgUnlocked) {
-    const petgOnes = pool.filter((t) => t.requiresPetg);
-    if (petgOnes.length > 0) {
-      weighted = [...weighted, ...petgOnes];
-    }
-  }
-  if (cadPlaced) {
-    const cadOnes = pool.filter((t) => t.requiresCad);
-    if (cadOnes.length > 0) {
-      weighted = [...weighted, ...cadOnes];
+  const persona = pickWeightedPersona(playerLevel, cadPlaced, activeCustomerIds);
+
+  // Weight eligible templates by the chosen persona's affinity + new-tier boosts
+  const weights = pool.map((tpl) => {
+    let w = scoreTemplateForPersona(tpl, persona);
+    if (petgUnlocked && tpl.requiresPetg) w *= 1.35;
+    if (cadPlaced && tpl.requiresCad) w *= 1.4;
+    return Math.max(0.1, w);
+  });
+  const totalW = weights.reduce((sum, w) => sum + w, 0);
+  let r = Math.random() * totalW;
+  let tpl = pool[pool.length - 1];
+  for (let i = 0; i < pool.length; i++) {
+    r -= weights[i];
+    if (r <= 0) {
+      tpl = pool[i];
+      break;
     }
   }
 
-  const tpl = weighted[Math.floor(Math.random() * weighted.length)];
+  const items = tpl.items.map((i) => ({ ...i }));
+  const mult = persona.orderAffinity.rewardMultiplier ?? 1;
+  const rewardCoins =
+    mult === 1 ? tpl.rewardCoins : Math.max(10, Math.round((tpl.rewardCoins * mult) / 5) * 5);
+  const flavorTags = getOrderFlavorTags(tpl.orderKind, items, PRINT_ORDER_MAP);
+  const flavorText = pickPersonaFlavorLine(persona.id, flavorTags);
+
   return {
     id: `c_${Date.now()}_${contractSeq++}`,
     templateId: tpl.id,
-    customer: tpl.customer,
-    items: tpl.items.map((i) => ({ ...i })),
-    rewardCoins: tpl.rewardCoins,
+    customerId: persona.id,
+    customer: persona.name,
+    items,
+    rewardCoins,
     rewardGems: tpl.rewardGems,
     orderKind: tpl.orderKind,
+    flavorText,
     createdAt: Date.now(),
   };
 }
@@ -418,7 +516,8 @@ function createStarterCableClipContract(): CustomerContract {
   return {
     id: 'starter_cable_clip_order',
     templateId: 'starter_cable_clip',
-    customer: 'Uncle Gus',
+    customerId: 'gus',
+    customer: CUSTOMER_PERSONAS.gus.name,
     items: [{ orderId: 'cable_clip', qty: 1 }],
     rewardCoins: 25,
     rewardGems: 0,
@@ -468,21 +567,26 @@ function ensureStarterCableClipSlot(
 }
 
 function createInitialContracts(): ContractSlot[] {
-  const restIds = ['plant_mom', 'gadget_reviewer'];
+  const starters: Array<{ tplId: string; customerId: CharacterId; flavor: string }> = [
+    { tplId: 'plant_mom', customerId: 'bea', flavor: 'Blender lid died again.' },
+    { tplId: 'gadget_reviewer', customerId: 'nora', flavor: 'Before robotics finals!' },
+  ];
   const slots: ContractSlot[] = [
     { kind: 'active', contract: createStarterCableClipContract() },
   ];
-  for (const tplId of restIds) {
-    const tpl = CONTRACT_TEMPLATES.find((t) => t.id === tplId) ?? CONTRACT_TEMPLATES[0];
+  for (const entry of starters) {
+    const tpl = CONTRACT_TEMPLATES.find((t) => t.id === entry.tplId) ?? CONTRACT_TEMPLATES[0];
     slots.push({
       kind: 'active',
       contract: {
         id: `c_${Date.now()}_${contractSeq++}`,
         templateId: tpl.id,
-        customer: tpl.customer,
+        customerId: entry.customerId,
+        customer: CUSTOMER_PERSONAS[entry.customerId].name,
         items: tpl.items.map((i) => ({ ...i })),
         rewardCoins: tpl.rewardCoins,
         rewardGems: tpl.rewardGems,
+        flavorText: entry.flavor,
         createdAt: Date.now(),
       },
     });
@@ -564,6 +668,7 @@ function createInitialState(): Omit<GameState, 'pendingFeedback'> {
     storyQueue: [],
     storyReplayId: null,
     storyJournalOpen: false,
+    deliveredReactions: {},
     lastSavedAt: Date.now(),
   };
 }
@@ -644,16 +749,21 @@ function migrateContracts(
   raw: unknown,
   petgUnlocked: boolean,
   cadPlaced = false,
+  playerLevel = 1,
 ): ContractSlot[] {
   if (!Array.isArray(raw) || raw.length !== CONTRACT_SLOT_COUNT) {
     return createInitialContracts();
   }
   const result: ContractSlot[] = [];
   const usedIds = new Set<string>();
+  const activeCustomers = new Set<CharacterId>();
 
   for (const slot of raw) {
     if (!slot || typeof slot !== 'object') {
-      result.push({ kind: 'active', contract: pickContractTemplate(usedIds, petgUnlocked) });
+      const fresh = pickContractTemplate(usedIds, petgUnlocked, cadPlaced, playerLevel, activeCustomers);
+      usedIds.add(fresh.templateId);
+      activeCustomers.add(fresh.customerId);
+      result.push({ kind: 'active', contract: fresh });
       continue;
     }
     const candidate = slot as Partial<ContractSlot> & {
@@ -700,21 +810,35 @@ function migrateContracts(
         const tplId = typeof candidate.contract.templateId === 'string' ? candidate.contract.templateId : '';
         usedIds.add(tplId);
         const tplMeta = CONTRACT_TEMPLATES.find((t) => t.id === tplId);
+        const orderKind = candidate.contract.orderKind ?? tplMeta?.orderKind;
+        const hasPersonaId = isCharacterId(candidate.contract.customerId);
+        const customerId: CharacterId = hasPersonaId
+          ? candidate.contract.customerId!
+          : matchLegacyCustomerId(candidate.contract.customer, playerLevel, cadPlaced);
+        activeCustomers.add(customerId);
+        const flavorText =
+          typeof candidate.contract.flavorText === 'string' && candidate.contract.flavorText.trim().length > 0
+            ? candidate.contract.flavorText
+            : pickPersonaFlavorLine(
+                customerId,
+                getOrderFlavorTags(orderKind, validItems, PRINT_ORDER_MAP),
+              );
         result.push({
           kind: 'active',
           contract: {
             id: candidate.contract.id,
             templateId: tplId,
-            customer: candidate.contract.customer,
+            customerId,
+            customer:
+              hasPersonaId && candidate.contract.customer
+                ? candidate.contract.customer
+                : CUSTOMER_PERSONAS[customerId].name,
             items: validItems,
             rewardCoins: Math.max(0, Math.floor(candidate.contract.rewardCoins)),
             rewardGems: Math.max(0, Math.floor(candidate.contract.rewardGems)),
-            orderKind: candidate.contract.orderKind ?? tplMeta?.orderKind,
+            orderKind,
             isStarterOrder: Boolean(candidate.contract.isStarterOrder),
-            flavorText:
-              typeof candidate.contract.flavorText === 'string'
-                ? candidate.contract.flavorText
-                : undefined,
+            flavorText,
             createdAt:
               typeof candidate.contract.createdAt === 'number'
                 ? candidate.contract.createdAt
@@ -724,8 +848,9 @@ function migrateContracts(
         continue;
       }
     }
-    const fresh = pickContractTemplate(usedIds, petgUnlocked, cadPlaced);
+    const fresh = pickContractTemplate(usedIds, petgUnlocked, cadPlaced, playerLevel, activeCustomers);
     usedIds.add(fresh.templateId);
+    activeCustomers.add(fresh.customerId);
     result.push({ kind: 'active', contract: fresh });
   }
   return result;
@@ -1044,6 +1169,7 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
         parsed.activeContracts,
         petgUnlocked,
         hasCadWorkstation(migratedGrid),
+        level,
       ),
       grid: migratedGrid,
       nextMachineNum: Math.max(1, Math.floor(parsed.nextMachineNum)),
@@ -1071,6 +1197,7 @@ function loadPersistedState(): Omit<GameState, 'pendingFeedback'> {
       storyQueue: [],
       storyReplayId: null,
       storyJournalOpen: false,
+      deliveredReactions: {},
       lastSavedAt: typeof parsed.savedAt === 'number' ? parsed.savedAt : Date.now(),
     };
   } catch {
@@ -1233,6 +1360,19 @@ function getOtherActiveTemplateIds(contracts: ContractSlot[], excludeIndex: numb
   contracts.forEach((slot, idx) => {
     if (idx !== excludeIndex && slot.kind === 'active') {
       ids.add(slot.contract.templateId);
+    }
+  });
+  return ids;
+}
+
+function getOtherActiveCustomerIds(
+  contracts: ContractSlot[],
+  excludeIndex: number,
+): Set<CharacterId> {
+  const ids = new Set<CharacterId>();
+  contracts.forEach((slot, idx) => {
+    if (idx !== excludeIndex && slot.kind === 'active') {
+      ids.add(slot.contract.customerId);
     }
   });
   return ids;
@@ -1468,15 +1608,33 @@ export const useGameStore = create<GameStore>((set, get) => {
       const nextRewardClaimed = state.tutorialRewardClaimed || isFinishingTutorial;
       const exclude = getOtherActiveTemplateIds(state.activeContracts, slotIndex);
       exclude.add(contract.templateId);
+      const activeCustomers = getOtherActiveCustomerIds(state.activeContracts, slotIndex);
+      activeCustomers.add(contract.customerId);
       const cadPlaced = hasCadWorkstation(state.grid);
       const nextContracts = state.activeContracts.map((s, idx) =>
         idx === slotIndex
           ? ({
               kind: 'active',
-              contract: pickContractTemplate(exclude, state.petgUnlocked, cadPlaced),
+              contract: pickContractTemplate(
+                exclude,
+                state.petgUnlocked,
+                cadPlaced,
+                xpRes.nextLevel,
+                activeCustomers,
+              ),
             } as ContractSlot)
           : s,
       );
+      const reaction = pickPersonaDeliveryReaction(contract.customerId);
+      const nextDeliveredReactions: Record<number, DeliveredOrderReaction> = {
+        ...state.deliveredReactions,
+        [slotIndex]: {
+          contract,
+          reactionText: reaction.text,
+          reactionMood: reaction.mood,
+          expiresAt: Date.now() + 1050,
+        },
+      };
 
       const updated: GameState = {
         ...state,
@@ -1500,10 +1658,13 @@ export const useGameStore = create<GameStore>((set, get) => {
         finishedInventory: nextInventory,
         customBlueprints: nextBlueprints,
         activeContracts: nextContracts,
+        deliveredReactions: nextDeliveredReactions,
         tutorialRewardClaimed: nextRewardClaimed,
         lastSavedAt: savedAt,
       });
       soundEngine.play('orderDeliver');
+      const voicePitch = CUSTOMER_PERSONAS[contract.customerId]?.voicePitch ?? 1.0;
+      soundEngine.play('dialogueBlip', { pitch: voicePitch, volume: 0.28 });
       get().advanceTutorialStep('deliver_order');
       if (contract.orderKind === 'stl_only' || contract.orderKind === 'custom_print') {
         get().triggerStoryBeat('first_custom_stl');
@@ -1518,6 +1679,15 @@ export const useGameStore = create<GameStore>((set, get) => {
         get().triggerContextualTip('frontier_tile');
       }
       return true;
+    },
+
+    clearDeliveredReaction: (slotIndex) => {
+      set((state) => {
+        if (!state.deliveredReactions[slotIndex]) return state;
+        const next = { ...state.deliveredReactions };
+        delete next[slotIndex];
+        return { deliveredReactions: next };
+      });
     },
 
     skipContract: (slotIndex) => {
@@ -1559,16 +1729,27 @@ export const useGameStore = create<GameStore>((set, get) => {
       const state = get();
       let changed = false;
       const exclude = new Set<string>();
+      const activeCustomers = new Set<CharacterId>();
       for (const s of state.activeContracts) {
-        if (s.kind === 'active') exclude.add(s.contract.templateId);
+        if (s.kind === 'active') {
+          exclude.add(s.contract.templateId);
+          activeCustomers.add(s.contract.customerId);
+        }
       }
 
       const cadPlaced = hasCadWorkstation(state.grid);
       const nextContracts = state.activeContracts.map((slot) => {
         if (slot.kind === 'cooldown' && now >= slot.readyAt) {
           changed = true;
-          const fresh = pickContractTemplate(exclude, state.petgUnlocked, cadPlaced);
+          const fresh = pickContractTemplate(
+            exclude,
+            state.petgUnlocked,
+            cadPlaced,
+            state.level,
+            activeCustomers,
+          );
           exclude.add(fresh.templateId);
+          activeCustomers.add(fresh.customerId);
           return { kind: 'active', contract: fresh } as ContractSlot;
         }
         return slot;
@@ -2335,11 +2516,13 @@ export const useGameStore = create<GameStore>((set, get) => {
                   contract: {
                     id: `c_${Date.now()}_${contractSeq++}`,
                     templateId: welcomeTpl.id,
-                    customer: welcomeTpl.customer,
+                    customerId: 'nora',
+                    customer: CUSTOMER_PERSONAS.nora.name,
                     items: welcomeTpl.items.map((i) => ({ ...i })),
                     rewardCoins: welcomeTpl.rewardCoins,
                     rewardGems: welcomeTpl.rewardGems,
                     orderKind: welcomeTpl.orderKind,
+                    flavorText: pickPersonaFlavorLine('nora', ['stl_only', 'default']),
                     createdAt: Date.now(),
                   },
                 } as ContractSlot)
@@ -2973,6 +3156,7 @@ export const useGameStore = create<GameStore>((set, get) => {
         ...fresh,
         appPhase: 'title',
         pendingFeedback: [],
+        deliveredReactions: {},
       };
       const savedAt = writePersistedState(nextState);
       set({
