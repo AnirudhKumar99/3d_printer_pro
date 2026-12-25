@@ -117,11 +117,11 @@ export function App() {
             <BuildCatalogDrawer />
             <InspectorDrawer />
             <TileUnlockPopover />
-            <StorageModal />
           </div>
         )}
         <TitleScreen />
         <StoryboardOverlay />
+        <StorageModal />
         <StoryJournalModal />
         <LoadingScreen />
       </section>

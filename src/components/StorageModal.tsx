@@ -1,3 +1,5 @@
+import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ACTIVE_MATERIALS,
   MATERIAL_META,
@@ -33,6 +35,15 @@ export function StorageModal() {
   const sellFilament = useGameStore((s) => s.sellFilament);
   const sellFinishedPrint = useGameStore((s) => s.sellFinishedPrint);
 
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') closeStorageModal();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, closeStorageModal]);
+
   if (!open) return null;
 
   const totalSpools = getTotalSpools(filament);
@@ -50,16 +61,18 @@ export function StorageModal() {
     (o) => o.material === 'pla' || petgUnlocked || (finishedInventory[o.id] ?? 0) > 0,
   );
 
-  return (
+  const modalContent = (
     <div
-      className="absolute inset-0 z-40 flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-[2px] animate-fade-in"
+      className="fixed inset-0 z-[70] pointer-events-auto touch-none overscroll-none flex items-center justify-center p-4 bg-slate-950/65 backdrop-blur-[2px] animate-fade-in"
       onClick={closeStorageModal}
+      onWheel={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
       role="dialog"
       aria-modal="true"
       aria-label="Barn Storage & Inventory"
     >
       <div
-        className="w-full max-w-md max-h-[84vh] bg-slate-900 border border-slate-700/90 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        className="pointer-events-auto w-full max-w-md max-h-[84dvh] bg-slate-900 border border-slate-700/90 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -332,4 +345,9 @@ export function StorageModal() {
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 }

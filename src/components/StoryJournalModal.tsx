@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { createPortal } from 'react-dom';
 import {
   CHARACTER_META,
   SEASON_1_BEATS,
@@ -27,17 +28,19 @@ export function StoryJournalModal() {
 
   const unlockedCount = seenStoryBeats.length;
 
-  return (
+  const modalContent = (
     <div
-      className="absolute inset-0 z-50 bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 animate-fade-in"
+      className="fixed inset-0 z-[70] pointer-events-auto touch-none overscroll-none bg-slate-950/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 animate-fade-in"
       onClick={closeStoryJournal}
+      onWheel={(e) => e.stopPropagation()}
+      onPointerDown={(e) => e.stopPropagation()}
       role="dialog"
       aria-modal="true"
       aria-label="Season 1 Story Journal"
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg max-h-[min(86dvh,540px)] bg-slate-900 border border-slate-700/90 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
+        className="pointer-events-auto w-full max-w-lg max-h-[min(86dvh,540px)] bg-slate-900 border border-slate-700/90 rounded-2xl shadow-2xl flex flex-col overflow-hidden"
       >
         {/* Header */}
         <div className="px-4 py-3 border-b border-slate-800 flex items-center justify-between gap-3">
@@ -167,4 +170,9 @@ export function StoryJournalModal() {
       </div>
     </div>
   );
+
+  if (typeof document !== 'undefined') {
+    return createPortal(modalContent, document.body);
+  }
+  return modalContent;
 }

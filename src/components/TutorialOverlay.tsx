@@ -208,6 +208,7 @@ export function TutorialOverlay() {
   const tutorialCompleted = useGameStore((s) => s.tutorialCompleted);
   const tutorialDismissed = useGameStore((s) => s.tutorialDismissed);
   const appPhase = useGameStore((s) => s.appPhase);
+  const storageModalOpen = useGameStore((s) => s.storageModalOpen);
   const activeStoryId = useGameStore((s) => s.activeStoryId);
   const storyReplayId = useGameStore((s) => s.storyReplayId);
   const storyJournalOpen = useGameStore((s) => s.storyJournalOpen);
@@ -215,6 +216,7 @@ export function TutorialOverlay() {
 
   const isActive =
     appPhase === 'playing' &&
+    !storageModalOpen &&
     activeStoryId === null &&
     storyReplayId === null &&
     !storyJournalOpen &&

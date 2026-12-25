@@ -216,7 +216,7 @@ export class PrintFarmScene extends Phaser.Scene {
 
     // Floor-plane isometric tile picking + Sweep-to-Collect + Drag-to-Pan + Multi-touch pinch isolation
     this.input.on('pointerdown', (pointer: Phaser.Input.Pointer) => {
-      if (this.isOverlayBlockingCanvas()) {
+      if (this.isOverlayBlockingCanvas() || !this.isEventFromCanvas(pointer)) {
         this.cancelActivePointerGesture();
         return;
       }
@@ -268,7 +268,7 @@ export class PrintFarmScene extends Phaser.Scene {
     });
 
     this.input.on('pointermove', (pointer: Phaser.Input.Pointer) => {
-      if (this.isOverlayBlockingCanvas()) {
+      if (this.isOverlayBlockingCanvas() || !this.isEventFromCanvas(pointer)) {
         if (this.isPinching) this.endPinch();
         this.cancelActivePointerGesture();
         return;
@@ -406,7 +406,14 @@ export class PrintFarmScene extends Phaser.Scene {
       _deltaX: number,
       deltaY: number,
     ) => {
-      if (this.isDestroyed || deltaY === 0 || this.isOverlayBlockingCanvas()) return;
+      if (
+        this.isDestroyed ||
+        deltaY === 0 ||
+        this.isOverlayBlockingCanvas() ||
+        !this.isEventFromCanvas(pointer)
+      ) {
+        return;
+      }
       this.cameraTween?.stop();
       this.cameraTween = null;
       this.targetCameraZoom = null;
@@ -659,6 +666,13 @@ export class PrintFarmScene extends Phaser.Scene {
     this.sweepBlockedFullIds.clear();
     this.sweepTrail = [];
     this.sweepTrailGraphics?.clear();
+  }
+
+  private isEventFromCanvas(pointer?: Phaser.Input.Pointer): boolean {
+    const domEvent = pointer?.event as Event | undefined;
+    const target = domEvent?.target;
+    if (!target || !this.game?.canvas) return true;
+    return target === this.game.canvas;
   }
 
   private isOverlayBlockingCanvas(): boolean {
