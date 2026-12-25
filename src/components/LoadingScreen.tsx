@@ -104,7 +104,7 @@ export function LoadingScreen() {
       role="button"
       tabIndex={0}
       aria-label={`Loading ${GAME_TITLE}, tap to skip`}
-      className={`absolute inset-0 z-50 bg-slate-950 flex flex-col items-center justify-center px-6 cursor-pointer select-none transition-opacity duration-300 ${
+      className={`absolute inset-0 z-50 bg-slate-950 flex flex-col items-center justify-center px-6 cursor-pointer select-none touch-none overscroll-none transition-opacity duration-300 ${
         fadingOut ? 'opacity-0 pointer-events-none' : 'opacity-100'
       }`}
     >

@@ -168,7 +168,7 @@ export function StoryboardOverlay() {
   if (isIntroMode && currentPanel) {
     return (
       <div
-        className="absolute inset-0 z-50 bg-slate-950/92 backdrop-blur-md flex items-center justify-center p-2 sm:p-5 select-none animate-fade-in"
+        className="absolute inset-0 z-50 bg-slate-950/92 backdrop-blur-md flex items-center justify-center p-2 sm:p-5 select-none touch-none overscroll-none animate-fade-in"
         role="dialog"
         aria-modal="true"
         aria-label={`Story Panel: ${currentPanel.title}`}
@@ -295,7 +295,7 @@ export function StoryboardOverlay() {
 
   return (
     <div
-      className="pointer-events-none absolute inset-x-0 bottom-16 sm:bottom-20 z-45 flex justify-center px-3 animate-fade-in"
+      className="pointer-events-none absolute inset-x-0 bottom-16 sm:bottom-20 z-45 flex justify-center px-3 touch-none overscroll-none animate-fade-in"
       role="dialog"
       aria-label={activeBeat.title}
     >

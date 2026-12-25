@@ -9,7 +9,7 @@ export function TitleScreen() {
 
   return (
     <div
-      className="absolute inset-0 z-40 flex flex-col items-center justify-center px-6 select-none animate-fade-in"
+      className="absolute inset-0 z-40 flex flex-col items-center justify-center px-6 select-none touch-none overscroll-none animate-fade-in"
       style={{
         background:
           'radial-gradient(circle at 50% 48%, rgba(15, 23, 42, 0.36) 0%, rgba(2, 6, 23, 0.84) 100%)',

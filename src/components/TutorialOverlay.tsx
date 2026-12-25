@@ -20,9 +20,19 @@ interface OverlayGeometry {
 }
 
 function domRectToBox(el: Element | null): RectBox | null {
-  if (!el) return null;
+  if (!el || !el.isConnected) return null;
   const r = el.getBoundingClientRect();
   if (r.width <= 0 || r.height <= 0) return null;
+  if (typeof window !== 'undefined') {
+    if (
+      r.bottom <= 0 ||
+      r.top >= window.innerHeight ||
+      r.right <= 0 ||
+      r.left >= window.innerWidth
+    ) {
+      return null;
+    }
+  }
   return {
     x: r.left + r.width / 2,
     y: r.top + r.height / 2,
@@ -281,7 +291,7 @@ export function TutorialOverlay() {
 
     return (
       <div
-        className="pointer-events-none fixed inset-0 z-40 overflow-hidden"
+        className="pointer-events-none fixed inset-0 z-40 overflow-hidden touch-none overscroll-none"
         aria-hidden="true"
       >
         <svg className="w-full h-full">
@@ -380,7 +390,7 @@ export function TutorialOverlay() {
 
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-40 overflow-hidden"
+      className="pointer-events-none fixed inset-0 z-40 overflow-hidden touch-none overscroll-none"
       aria-hidden="true"
     >
       <svg className="w-full h-full">

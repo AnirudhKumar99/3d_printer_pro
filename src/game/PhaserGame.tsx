@@ -38,7 +38,7 @@ export function PhaserGame() {
     <div
       id="phaser-root"
       ref={containerRef}
-      className="absolute inset-0 w-full h-full touch-none select-none"
+      className="absolute inset-0 z-0 w-full h-full overflow-hidden touch-none select-none"
       style={{ touchAction: 'none' }}
     />
   );
