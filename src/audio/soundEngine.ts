@@ -8,6 +8,7 @@ export interface SoundPlayOptions {
   comboIndex?: number;
   volume?: number;
   pitchJitter?: number;
+  pitch?: number;
 }
 
 type MuteListener = (muted: boolean) => void;
@@ -176,7 +177,9 @@ class SoundEngine {
     const comboStep =
       preset.maxComboSteps !== undefined ? Math.min(rawCombo, preset.maxComboSteps) : rawCombo;
     const jitterAmt = options.pitchJitter ?? preset.pitchJitter ?? 0;
-    const jitterMult = jitterAmt > 0 ? 1 + (Math.random() * 2 - 1) * jitterAmt : 1;
+    const jitterMult =
+      (jitterAmt > 0 ? 1 + (Math.random() * 2 - 1) * jitterAmt : 1) *
+      Math.max(0.4, Math.min(2.2, options.pitch ?? 1));
     const volScale = Math.max(0, Math.min(1.5, (options.volume ?? 1) * preset.volume));
     const baseTime = ctx.currentTime + 0.01;
 

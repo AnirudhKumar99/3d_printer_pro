@@ -1,7 +1,7 @@
 {
-  "name": "PrintFarm MVP",
-  "short_name": "PrintFarm",
-  "description": "Low-poly isometric 3D-printing tycoon web game.",
+  "name": "Fine Print",
+  "short_name": "Fine Print",
+  "description": "Small Garage. Big Layers. Low-poly isometric 3D-printing tycoon web game.",
   "start_url": "/",
   "display": "fullscreen",
   "orientation": "landscape",

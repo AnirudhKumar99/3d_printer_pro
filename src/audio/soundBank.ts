@@ -16,6 +16,10 @@ export type SoundId =
   | 'tutorialStep'
   | 'cadStart'
   | 'cadComplete'
+  | 'loadingReady'
+  | 'dialogueBlip'
+  | 'panelFlip'
+  | 'storyFinale'
   | 'ambientStepperChirp'
   | 'ambientSpoolClick'
   | 'ambientExtruderPurr'
@@ -568,6 +572,129 @@ export const SOUND_BANK: Record<SoundId, SoundPreset> = {
         gain: 0.22,
         attack: 0.003,
         lowpassHz: 2400,
+      },
+    ],
+  },
+
+  /** Warm completion chime when the loading bar hits 100% */
+  loadingReady: {
+    volume: 0.65,
+    steps: [
+      {
+        kind: 'tone',
+        type: 'sine',
+        startFreq: 523.25,
+        delay: 0,
+        duration: 0.14,
+        gain: 0.35,
+        attack: 0.01,
+      },
+      {
+        kind: 'tone',
+        type: 'triangle',
+        startFreq: 783.99,
+        delay: 0.08,
+        duration: 0.24,
+        gain: 0.32,
+        attack: 0.01,
+      },
+    ],
+  },
+
+  /** Ultra-soft, short rounded speech blip modulated by speaker voicePitch */
+  dialogueBlip: {
+    volume: 0.26,
+    pitchJitter: 0.04,
+    steps: [
+      {
+        kind: 'tone',
+        type: 'sine',
+        startFreq: 440,
+        endFreq: 470,
+        delay: 0,
+        duration: 0.042,
+        gain: 0.34,
+        attack: 0.005,
+        lowpassHz: 1400,
+      },
+    ],
+  },
+
+  /** Subtle papery swoosh/pop when flipping between comic panels */
+  panelFlip: {
+    volume: 0.45,
+    steps: [
+      {
+        kind: 'noise',
+        delay: 0,
+        duration: 0.08,
+        gain: 0.28,
+        filterType: 'bandpass',
+        startCutoff: 900,
+        endCutoff: 1900,
+        q: 1.4,
+      },
+      {
+        kind: 'tone',
+        type: 'triangle',
+        startFreq: 360,
+        endFreq: 540,
+        delay: 0.02,
+        duration: 0.07,
+        gain: 0.24,
+        attack: 0.005,
+      },
+    ],
+  },
+
+  /** Celebratory 5-note cozy fanfare for completing the Season 1 Level 10 Maker Expo finale */
+  storyFinale: {
+    volume: 0.82,
+    steps: [
+      {
+        kind: 'tone',
+        type: 'triangle',
+        startFreq: 523.25,
+        delay: 0,
+        duration: 0.12,
+        gain: 0.36,
+        attack: 0.006,
+      },
+      {
+        kind: 'tone',
+        type: 'triangle',
+        startFreq: 659.25,
+        delay: 0.09,
+        duration: 0.12,
+        gain: 0.38,
+        attack: 0.006,
+      },
+      {
+        kind: 'tone',
+        type: 'triangle',
+        startFreq: 783.99,
+        delay: 0.18,
+        duration: 0.12,
+        gain: 0.4,
+        attack: 0.006,
+      },
+      {
+        kind: 'tone',
+        type: 'sine',
+        startFreq: 1046.5,
+        delay: 0.27,
+        duration: 0.18,
+        gain: 0.42,
+        attack: 0.006,
+      },
+      {
+        kind: 'tone',
+        type: 'sine',
+        startFreq: 1318.51,
+        delay: 0.4,
+        duration: 0.38,
+        gain: 0.4,
+        attack: 0.008,
       },
     ],
   },

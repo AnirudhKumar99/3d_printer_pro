@@ -5,17 +5,23 @@ import { PhaserGame } from './game/PhaserGame';
 import { BottomBar } from './components/BottomBar';
 import { BuildCatalogDrawer } from './components/BuildCatalogDrawer';
 import { InspectorDrawer } from './components/InspectorDrawer';
+import { LoadingScreen } from './components/LoadingScreen';
 import { OrderBoard } from './components/OrderBoard';
 import { RotateOverlay } from './components/RotateOverlay';
 import { StorageModal } from './components/StorageModal';
+import { StoryJournalModal } from './components/StoryJournalModal';
+import { StoryboardOverlay } from './components/StoryboardOverlay';
 import { TileUnlockPopover } from './components/TileUnlockPopover';
+import { TitleScreen } from './components/TitleScreen';
 import { TopHud } from './components/TopHud';
 import { TutorialOverlay } from './components/TutorialOverlay';
 import { TutorialPopup } from './components/TutorialPopup';
 import { ZoomControls } from './components/ZoomControls';
 import { useGameStore } from './store/gameStore';
+import { installBrowserZoomGuard } from './utils/preventBrowserZoom';
 
 export function App() {
+  const appPhase = useGameStore((s) => s.appPhase);
   const saveGame = useGameStore((s) => s.saveGame);
   const processContractCooldowns = useGameStore((s) => s.processContractCooldowns);
   const resolveCompletedJobs = useGameStore((s) => s.resolveCompletedJobs);
@@ -25,6 +31,16 @@ export function App() {
   const closeStorageModal = useGameStore((s) => s.closeStorageModal);
   const closeBuildCatalog = useGameStore((s) => s.closeBuildCatalog);
   const closeFrontierConfirm = useGameStore((s) => s.closeFrontierConfirm);
+
+  // Prevent native browser pinch-zoom (while preserving Phaser canvas zoom & inner panel scroll)
+  useEffect(() => {
+    return installBrowserZoomGuard();
+  }, []);
+
+  // Ensure visual/window scroll never drifts across phase changes
+  useEffect(() => {
+    window.scrollTo(0, 0);
+  }, [appPhase]);
 
   // Auto-save periodically, tick contract cooldowns & failure resolution, start ambient workshop audio, handle Escape
   useEffect(() => {
@@ -86,20 +102,28 @@ export function App() {
   ]);
 
   return (
-    <main className="w-[100dvw] h-[100dvh] bg-slate-950 flex items-center justify-center overflow-hidden">
+    <main className="fixed inset-0 w-full h-[100dvh] bg-slate-950 flex items-center justify-center overflow-hidden touch-none overscroll-none">
       {/* Full 100dvw x 100dvh on mobile/short landscape; centered 16:9 frame on desktop */}
-      <section className="game-shell relative bg-slate-900 overflow-hidden">
+      <section className="game-shell relative bg-slate-900 overflow-hidden touch-none overscroll-none">
         <PhaserGame />
-        <TopHud />
-        <TutorialOverlay />
-        <TutorialPopup />
-        <ZoomControls />
-        <OrderBoard />
-        <BottomBar />
-        <BuildCatalogDrawer />
-        <InspectorDrawer />
-        <TileUnlockPopover />
+        {appPhase === 'playing' && (
+          <div className="pointer-events-none absolute inset-0 z-10 overflow-hidden touch-none overscroll-none">
+            <TopHud />
+            <TutorialOverlay />
+            <TutorialPopup />
+            <ZoomControls />
+            <OrderBoard />
+            <BottomBar />
+            <BuildCatalogDrawer />
+            <InspectorDrawer />
+            <TileUnlockPopover />
+          </div>
+        )}
+        <TitleScreen />
+        <StoryboardOverlay />
         <StorageModal />
+        <StoryJournalModal />
+        <LoadingScreen />
       </section>
       <RotateOverlay />
     </main>

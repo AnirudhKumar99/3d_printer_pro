@@ -20,9 +20,19 @@ interface OverlayGeometry {
 }
 
 function domRectToBox(el: Element | null): RectBox | null {
-  if (!el) return null;
+  if (!el || !el.isConnected) return null;
   const r = el.getBoundingClientRect();
   if (r.width <= 0 || r.height <= 0) return null;
+  if (typeof window !== 'undefined') {
+    if (
+      r.bottom <= 0 ||
+      r.top >= window.innerHeight ||
+      r.right <= 0 ||
+      r.left >= window.innerWidth
+    ) {
+      return null;
+    }
+  }
   return {
     x: r.left + r.width / 2,
     y: r.top + r.height / 2,
@@ -50,11 +60,19 @@ function machineAnchorToBox(anchor: TutorialAnchorRect | null, usePickup = false
 }
 
 function findMatchingRecipeElement(): Element | null {
-  const { activeContracts } = useGameStore.getState();
+  const { activeContracts, tutorialRewardClaimed } = useGameStore.getState();
+  // During initial onboarding, lock directly onto the Cable Clip recipe for the 1x Cable Clip starter order
+  if (!tutorialRewardClaimed) {
+    const cableClipEl = document.querySelector(
+      '[data-tutorial-target="recipe-cable_clip"]:not([disabled])',
+    );
+    if (cableClipEl) return cableClipEl;
+  }
   // Prefer an enabled recipe matching an active Customer Order requirement
   for (const slot of activeContracts) {
     if (slot.kind !== 'active') continue;
     for (const req of slot.contract.items) {
+      if (!req.orderId) continue;
       const el = document.querySelector(
         `[data-tutorial-target="recipe-${req.orderId}"]:not([disabled])`,
       );
@@ -111,6 +129,10 @@ function computeOverlayGeometry(stepId: string): OverlayGeometry | null {
     }
     case 'deliver_order': {
       const sendEl =
+        document.querySelector('[data-tutorial-target="order-send-starter_cable_clip_order"]') ??
+        document.querySelector('[data-tutorial-starter="true"]') ??
+        document.querySelector('[data-tutorial-cable-clip-single="true"][data-tutorial-deliverable="true"]') ??
+        document.querySelector('[data-tutorial-cable-clip-single="true"]') ??
         document.querySelector('[data-tutorial-deliverable="true"]') ??
         document.querySelector('[data-tutorial-target="orders-toggle"]');
       const end = domRectToBox(sendEl);
@@ -185,9 +207,19 @@ export function TutorialOverlay() {
   const tutorialStepIndex = useGameStore((s) => s.tutorialStepIndex);
   const tutorialCompleted = useGameStore((s) => s.tutorialCompleted);
   const tutorialDismissed = useGameStore((s) => s.tutorialDismissed);
+  const appPhase = useGameStore((s) => s.appPhase);
+  const storageModalOpen = useGameStore((s) => s.storageModalOpen);
+  const activeStoryId = useGameStore((s) => s.activeStoryId);
+  const storyReplayId = useGameStore((s) => s.storyReplayId);
+  const storyJournalOpen = useGameStore((s) => s.storyJournalOpen);
   const draggingMaterial = useGameStore((s) => s.draggingMaterial);
 
   const isActive =
+    appPhase === 'playing' &&
+    !storageModalOpen &&
+    activeStoryId === null &&
+    storyReplayId === null &&
+    !storyJournalOpen &&
     !tutorialDismissed &&
     !tutorialCompleted &&
     tutorialStepIndex >= 0 &&
@@ -261,7 +293,7 @@ export function TutorialOverlay() {
 
     return (
       <div
-        className="pointer-events-none fixed inset-0 z-40 overflow-hidden"
+        className="pointer-events-none fixed inset-0 z-40 overflow-hidden touch-none overscroll-none"
         aria-hidden="true"
       >
         <svg className="w-full h-full">
@@ -360,7 +392,7 @@ export function TutorialOverlay() {
 
   return (
     <div
-      className="pointer-events-none fixed inset-0 z-40 overflow-hidden"
+      className="pointer-events-none fixed inset-0 z-40 overflow-hidden touch-none overscroll-none"
       aria-hidden="true"
     >
       <svg className="w-full h-full">

@@ -92,8 +92,8 @@ export const CORE_TUTORIAL_STEPS: CoreTutorialStep[] = [
   },
   {
     id: 'pick_recipe',
-    title: 'Pick Matching Part',
-    instruction: 'Tap the highlighted recipe matching a Customer Order.',
+    title: 'Print Cable Clip',
+    instruction: 'Tap Cable Clip to start printing your first part.',
     iconId: 'print_part',
     targetHint: 'recipe',
     gesture: 'tap',
@@ -108,8 +108,8 @@ export const CORE_TUTORIAL_STEPS: CoreTutorialStep[] = [
   },
   {
     id: 'deliver_order',
-    title: 'Deliver Order',
-    instruction: 'Tap the Send button on a fulfilled Customer Order card.',
+    title: 'Deliver First Order',
+    instruction: 'Tap Send on the 1× Cable Clip order to earn your first Coins and XP!',
     iconId: 'send_order',
     targetHint: 'deliver_order',
     gesture: 'tap',

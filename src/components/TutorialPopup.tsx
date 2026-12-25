@@ -69,6 +69,11 @@ export function TutorialPopup() {
   const tutorialStepIndex = useGameStore((s) => s.tutorialStepIndex);
   const tutorialCompleted = useGameStore((s) => s.tutorialCompleted);
   const tutorialDismissed = useGameStore((s) => s.tutorialDismissed);
+  const appPhase = useGameStore((s) => s.appPhase);
+  const storageModalOpen = useGameStore((s) => s.storageModalOpen);
+  const activeStoryId = useGameStore((s) => s.activeStoryId);
+  const storyReplayId = useGameStore((s) => s.storyReplayId);
+  const storyJournalOpen = useGameStore((s) => s.storyJournalOpen);
   const activeTipId = useGameStore((s) => s.activeTipId);
   const recentLevelUp = useGameStore((s) => s.recentLevelUp);
   const skipTutorial = useGameStore((s) => s.skipTutorial);
@@ -77,7 +82,16 @@ export function TutorialPopup() {
 
   const [dontShowChecked, setDontShowChecked] = useState(false);
 
-  if (tutorialDismissed) return null;
+  if (
+    tutorialDismissed ||
+    appPhase !== 'playing' ||
+    storageModalOpen ||
+    activeStoryId !== null ||
+    storyReplayId !== null ||
+    storyJournalOpen
+  ) {
+    return null;
+  }
 
   const isCoreActive =
     !tutorialCompleted &&
