@@ -162,7 +162,7 @@ export interface StorageUpgradeInfo {
 export const GAME_TITLE = 'Fine Print';
 export const GAME_TAGLINE = 'Small Garage. Big Layers.';
 
-export const SAVE_VERSION = 8;
+export const SAVE_VERSION = 9;
 
 export const FACILITIES: FacilityConfig[] = [
   {

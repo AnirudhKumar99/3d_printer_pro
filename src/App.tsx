@@ -8,6 +8,7 @@ import { InspectorDrawer } from './components/InspectorDrawer';
 import { LoadingScreen } from './components/LoadingScreen';
 import { OrderBoard } from './components/OrderBoard';
 import { RotateOverlay } from './components/RotateOverlay';
+import { SpriteDefs } from './components/SpriteDefs';
 import { StorageModal } from './components/StorageModal';
 import { StoryJournalModal } from './components/StoryJournalModal';
 import { StoryboardOverlay } from './components/StoryboardOverlay';
@@ -103,6 +104,7 @@ export function App() {
 
   return (
     <main className="fixed inset-0 w-full h-[100dvh] bg-slate-950 flex items-center justify-center overflow-hidden touch-none overscroll-none">
+      <SpriteDefs />
       {/* Full 100dvw x 100dvh on mobile/short landscape; centered 16:9 frame on desktop */}
       <section className="game-shell relative bg-slate-900 overflow-hidden touch-none overscroll-none">
         <PhaserGame />
